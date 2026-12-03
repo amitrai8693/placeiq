@@ -54,7 +54,15 @@ export async function apiFetch<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  } catch {
+    throw new ApiError(0, {
+      code: 'NETWORK_ERROR',
+      message: `Cannot reach PlaceIQ API (${API_BASE}). Make sure the backend server is running and CORS allows this origin.`,
+    });
+  }
 
   if (res.status === 401 && retryOnAuth) {
     const newToken = await refreshAccessToken();

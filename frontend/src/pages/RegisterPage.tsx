@@ -26,6 +26,7 @@ export const RegisterPage: React.FC = () => {
   const [branch, setBranch] = useState('CSE');
   const [batch, setBatch] = useState('2026');
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const { setSession } = useAuth();
   const { showToast } = useToast();
@@ -33,6 +34,7 @@ export const RegisterPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
     setLoading(true);
     try {
       const data = await apiFetch<RegisterResponse>('/auth/register', {
@@ -52,6 +54,7 @@ export const RegisterPage: React.FC = () => {
       navigate('/student/profile');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Registration failed';
+      setErrorMsg(msg);
       showToast(msg, 'error');
     } finally {
       setLoading(false);
@@ -75,6 +78,14 @@ export const RegisterPage: React.FC = () => {
           </p>
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            {errorMsg && (
+              <div
+                role="alert"
+                className="p-3 rounded-[12px] bg-[#FEE2E2] text-[#7F1D1D] nb-border text-xs font-bold"
+              >
+                {errorMsg}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Full Name"

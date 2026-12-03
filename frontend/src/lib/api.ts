@@ -1,0 +1,93 @@
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
+
+export interface ApiErrorShape {
+  code: string;
+  message: string;
+  details?: unknown;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  details?: unknown;
+
+  constructor(status: number, body: ApiErrorShape) {
+    super(body.message || 'API request failed');
+    this.status = status;
+    this.code = body.code || 'API_ERROR';
+    this.details = body.details;
+  }
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  const refresh = localStorage.getItem('placeiq_refresh_token');
+  if (!refresh) return null;
+  try {
+    const res = await fetch(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refresh }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    localStorage.setItem('placeiq_access_token', data.access_token);
+    if (data.refresh_token) {
+      localStorage.setItem('placeiq_refresh_token', data.refresh_token);
+    }
+    return data.access_token;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  retryOnAuth = true
+): Promise<T> {
+  const token = localStorage.getItem('placeiq_access_token');
+  const headers = new Headers(options.headers || {});
+  if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  let res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+
+  if (res.status === 401 && retryOnAuth) {
+    const newToken = await refreshAccessToken();
+    if (newToken) {
+      headers.set('Authorization', `Bearer ${newToken}`);
+      res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    }
+  }
+
+  if (!res.ok) {
+    let errBody: ApiErrorShape = { code: `HTTP_${res.status}`, message: res.statusText };
+    try {
+      const parsed = await res.json();
+      if (parsed.code && parsed.message) {
+        errBody = parsed;
+      } else if (parsed.detail) {
+        errBody =
+          typeof parsed.detail === 'string'
+            ? { code: `HTTP_${res.status}`, message: parsed.detail }
+            : parsed.detail;
+      }
+    } catch {
+      // non-json error
+    }
+    throw new ApiError(res.status, errBody);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return res.json() as Promise<T>;
+}
+
+export function getApiBase(): string {
+  return API_BASE;
+}

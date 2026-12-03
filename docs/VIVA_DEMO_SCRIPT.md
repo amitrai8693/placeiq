@@ -1,0 +1,8 @@
+# PlaceIQ — 10-Minute Viva Presentation Demo Script
+
+- **0:00 – 1:00 | Problem & Architecture**: Introduce PlaceIQ as an end-to-end AI Career Intelligence & Placement Prediction OS serving Students, TPOs, and Recruiters with strict RBAC and neo-brutalist accessible UI (show Light/Dark/High-Contrast/Large-Text Accessibility Drawer).
+- **1:00 – 3:00 | Student Profile, ATS Builder & NLP Analyzer**: Log in as `student1@placeiq.edu`. Show Profile Completeness Ring, export an ATS single-column PDF from Resume Builder, and scan it in AI Resume Analyzer against an open job to show the 6-factor ATS score and missing JD keywords.
+- **3:00 – 5:00 | Explainable ML & What-If Simulator**: Open ML Prediction (`/student/prediction`). Highlight the cross-validated comparison (Logistic Regression, Random Forest, XGBoost), strict exclusion of protected attributes, SHAP positive/negative drivers, and drag CGPA/backlogs sliders live.
+- **5:00 – 6:30 | Skill Gap, Adaptive Roadmap & Eligible Apply**: Show Radar chart, generate a weekly roadmap, and apply to an eligible job (noting ineligible drives are blocked by rule checks).
+- **6:30 – 8:30 | TPO / Admin Cell**: Switch to `tpo@placeiq.edu`. Show 4 live analytics charts, demonstrate CSV import with an intentional bad row error report, create a new campus drive (auto-notifying eligible students), and export Excel/PDF report.
+- **8:30 – 10:00 | Recruiter Portal & AI Prep**: Switch to `recruiter1@techcorp.com` to show AI-ranked candidates and shortlisting. Wrap up with Practice Zone leaderboard, AI Mock Interview feedback, and Career Chatbot safety guardrails.

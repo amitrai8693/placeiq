@@ -1,0 +1,76 @@
+{
+  "model_version": "v20261203-181739",
+  "winning_model": "LogisticRegression",
+  "trained_at": "2026-12-03T18:17:39.450399+00:00",
+  "training_rows": 1000,
+  "placed_rate": 0.75,
+  "feature_columns": [
+    "cgpa",
+    "backlogs",
+    "tenth_pct",
+    "twelfth_pct",
+    "projects_count",
+    "internships_count",
+    "certifications_count",
+    "skills_count",
+    "avg_skill_level",
+    "aptitude_avg",
+    "coding_avg",
+    "communication_score"
+  ],
+  "feature_labels": {
+    "cgpa": "CGPA",
+    "backlogs": "Active Backlogs",
+    "tenth_pct": "10th Percentage",
+    "twelfth_pct": "12th Percentage",
+    "projects_count": "Projects Built",
+    "internships_count": "Internships",
+    "certifications_count": "Certifications",
+    "skills_count": "Skill Count",
+    "avg_skill_level": "Avg Skill Proficiency",
+    "aptitude_avg": "Aptitude Quiz Avg",
+    "coding_avg": "Coding/DSA Quiz Avg",
+    "communication_score": "Communication / Mock Interview"
+  },
+  "feature_means": {
+    "cgpa": 7.643,
+    "backlogs": 0.168,
+    "tenth_pct": 71.351,
+    "twelfth_pct": 69.663,
+    "projects_count": 2.396,
+    "internships_count": 0.698,
+    "certifications_count": 1.189,
+    "skills_count": 6.433,
+    "avg_skill_level": 2.999,
+    "aptitude_avg": 60.396,
+    "coding_avg": 63.082,
+    "communication_score": 6.165
+  },
+  "cv_comparison": [
+    {
+      "model": "LogisticRegression",
+      "cv_f1": 0.9769,
+      "cv_roc_auc": 0.9932,
+      "cv_accuracy": 0.965,
+      "composite_score": 0.9851
+    },
+    {
+      "model": "RandomForest",
+      "cv_f1": 0.9526,
+      "cv_roc_auc": 0.9743,
+      "cv_accuracy": 0.928,
+      "composite_score": 0.9635
+    },
+    {
+      "model": "XGBoost",
+      "cv_f1": 0.9623,
+      "cv_roc_auc": 0.9836,
+      "cv_accuracy": 0.943,
+      "composite_score": 0.9729
+    }
+  ],
+  "in_sample_f1": 0.9794,
+  "in_sample_roc_auc": 0.9947,
+  "in_sample_accuracy": 0.969,
+  "fairness_note": "Strictly excludes protected attributes (gender, caste, religion, ethnicity)."
+}

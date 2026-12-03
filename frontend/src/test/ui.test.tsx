@@ -1,0 +1,79 @@
+import { describe, it, expect } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { Badge, Button, StatCard, Table } from '../components/ui';
+import { AccessibilityProvider, useAccessibility } from '../context/AccessibilityContext';
+
+const A11yProbe = () => {
+  const { settings, toggleTheme, toggleHighContrast, toggleLargeText, toggleReduceMotion } =
+    useAccessibility();
+  return (
+    <div>
+      <span data-testid="theme">{settings.theme}</span>
+      <span data-testid="hc">{String(settings.highContrast)}</span>
+      <span data-testid="lt">{String(settings.largeText)}</span>
+      <span data-testid="rm">{String(settings.reduceMotion)}</span>
+      <button onClick={toggleTheme}>theme</button>
+      <button onClick={toggleHighContrast}>hc</button>
+      <button onClick={toggleLargeText}>lt</button>
+      <button onClick={toggleReduceMotion}>rm</button>
+    </div>
+  );
+};
+
+describe('PlaceIQ Neo-Brutalist UI Components', () => {
+  it('renders Button and fires click handler', () => {
+    let clicked = false;
+    render(<Button onClick={() => (clicked = true)}>Run Check</Button>);
+    const btn = screen.getByRole('button', { name: 'Run Check' });
+    fireEvent.click(btn);
+    expect(clicked).toBe(true);
+  });
+
+  it('renders StatCard and Badge variants cleanly', () => {
+    render(
+      <div>
+        <StatCard label="Placement Rate" value="88%" delta="Live" highlight />
+        <Badge variant="accent">Active</Badge>
+      </div>
+    );
+    expect(screen.getByText('Placement Rate')).toBeInTheDocument();
+    expect(screen.getByText('88%')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+  });
+
+  it('renders sortable paginated Table', () => {
+    const rows = [
+      { id: 1, name: 'Zara', cgpa: 8.1 },
+      { id: 2, name: 'Aarav', cgpa: 9.2 },
+    ];
+    render(
+      <Table
+        data={rows}
+        keyExtractor={(r) => r.id}
+        columns={[
+          { key: 'name', header: 'Name', sortable: true, sortValue: (r) => r.name, render: (r) => r.name },
+          { key: 'cgpa', header: 'CGPA', sortable: true, sortValue: (r) => r.cgpa, render: (r) => r.cgpa },
+        ]}
+      />
+    );
+    expect(screen.getByText('Zara')).toBeInTheDocument();
+    expect(screen.getByText('Aarav')).toBeInTheDocument();
+  });
+
+  it('toggles all AccessibilityProvider settings and persists attributes', () => {
+    render(
+      <AccessibilityProvider>
+        <A11yProbe />
+      </AccessibilityProvider>
+    );
+    fireEvent.click(screen.getByText('theme'));
+    fireEvent.click(screen.getByText('hc'));
+    fireEvent.click(screen.getByText('lt'));
+    fireEvent.click(screen.getByText('rm'));
+    expect(screen.getByTestId('theme').textContent).toBe('dark');
+    expect(screen.getByTestId('hc').textContent).toBe('true');
+    expect(screen.getByTestId('lt').textContent).toBe('true');
+    expect(screen.getByTestId('rm').textContent).toBe('true');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  });
+});

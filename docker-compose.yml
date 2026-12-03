@@ -1,0 +1,57 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: placeiq-db
+    environment:
+      POSTGRES_USER: placeiq
+      POSTGRES_PASSWORD: placeiq_dev_password
+      POSTGRES_DB: placeiq
+    ports:
+      - "5432:5432"
+    volumes:
+      - placeiq_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U placeiq"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: placeiq-backend
+    env_file:
+      - .env.example
+    environment:
+      DATABASE_URL: postgresql://placeiq:placeiq_dev_password@db:5432/placeiq
+      ML_MODEL_DIR: /app/ml/artifacts
+      CORS_ORIGINS: http://localhost:5173,http://localhost:3000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app/backend
+      - ./ml:/app/ml
+      - ./scripts:/app/scripts
+    depends_on:
+      db:
+        condition: service_healthy
+    command: >
+      sh -c "cd /app/backend && alembic upgrade head && python /app/scripts/seed.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: placeiq-frontend
+    environment:
+      VITE_API_URL: http://localhost:8000/api/v1
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend/src:/app/src
+    depends_on:
+      - backend
+
+volumes:
+  placeiq_pgdata:

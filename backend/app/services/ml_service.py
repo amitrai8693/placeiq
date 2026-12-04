@@ -87,8 +87,12 @@ def extract_student_features(db: Session, student: Student) -> Dict[str, float]:
     apt_scores = [a.score for a, q in attempts if q.category in ("Aptitude", "Logical", "Verbal")]
     code_scores = [a.score for a, q in attempts if q.category in ("DSA", "CS Core")]
 
-    interviews = db.query(MockInterview).filter(MockInterview.student_id == student.user_id).all()
+    interviews = [
+        m for m in db.query(MockInterview).filter(MockInterview.student_id == student.user_id).all()
+        if m.score and m.score > 0
+    ]
     comm_score = float(np.mean([m.score for m in interviews])) if interviews else 6.8
+    comm_score = max(1.0, min(10.0, comm_score))
 
     return {
         "cgpa": float(student.cgpa),

@@ -27,10 +27,10 @@ class WhatIfInput(BaseModel):
     internships_count: int = Field(..., ge=0, le=10)
     certifications_count: int = Field(..., ge=0, le=20)
     skills_count: int = Field(..., ge=0, le=30)
-    avg_skill_level: float = Field(..., ge=1.0, le=5.0)
+    avg_skill_level: float = Field(..., ge=0.0, le=5.0)
     aptitude_avg: float = Field(..., ge=0.0, le=100.0)
     coding_avg: float = Field(..., ge=0.0, le=100.0)
-    communication_score: float = Field(..., ge=1.0, le=10.0)
+    communication_score: float = Field(..., ge=0.0, le=10.0)
 
 
 @router.get("/me")

@@ -36,7 +36,7 @@ class WhatIfInput(BaseModel):
 
 @router.get("/me")
 def get_my_prediction(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     student = db.query(Student).filter(Student.user_id == current_user.id).first()
@@ -74,7 +74,7 @@ def get_my_prediction(
 @router.post("/simulate")
 def simulate_what_if(
     payload: WhatIfInput,
-    _current_user: User = Depends(require_roles("student")),
+    _current_user: User = Depends(require_roles("STUDENT")),
 ):
     res = predict_from_features(payload.model_dump())
     return res
@@ -87,7 +87,7 @@ def get_model_info(_current_user: User = Depends(get_current_user)):
 
 @router.post("/retrain")
 def retrain_model(
-    _admin: User = Depends(require_roles("admin")),
+    _admin: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
 ):
     import sys

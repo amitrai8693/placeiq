@@ -122,7 +122,7 @@ def serialize_profile(db: Session, student: Student) -> StudentProfileOut:
 
 @router.get("/me", response_model=StudentProfileOut)
 def get_my_profile(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     student = db.query(Student).filter(Student.user_id == current_user.id).first()
@@ -134,7 +134,7 @@ def get_my_profile(
 @router.put("/me", response_model=StudentProfileOut)
 def update_my_profile(
     payload: StudentProfileUpdate,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     student = db.query(Student).filter(Student.user_id == current_user.id).first()

@@ -1,23 +1,22 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { GraduationCap, UserPlus } from 'lucide-react';
-import { Button, Card, Input, Select } from '../components/ui';
+import { GraduationCap, ShieldCheck, UserPlus } from 'lucide-react';
+import { Badge, Button, Card, Input, PasswordPolicyInput, Select, evaluatePasswordPolicy } from '../components/ui';
 import { useToast } from '../context/ToastContext';
 import { apiFetch } from '../lib/api';
 
-interface RegisterResponse {
-  message: string;
-  email: string;
+function isValidGmail(email: string): boolean {
+  const clean = email.trim().toLowerCase();
+  return /^[a-z0-9._%+-]+@gmail\.com$/.test(clean);
 }
 
 export const RegisterPage: React.FC = () => {
   const [name, setName] = useState('');
+  const [rollNo, setRollNo] = useState('');
+  const [batch, setBatch] = useState('A');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [rollNo, setRollNo] = useState('');
-  const [branch, setBranch] = useState('MCA');
-  const [batchDivision, setBatchDivision] = useState('A');
-  const [passoutYear, setPassoutYear] = useState('2028');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -27,25 +26,44 @@ export const RegisterPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+
+    if (!isValidGmail(email)) {
+      setErrorMsg('Please use a valid @gmail.com address.');
+      return;
+    }
+    const rules = evaluatePasswordPolicy(password, {
+      minLength: 10,
+      userName: name,
+      userEmail: email,
+      userRollNo: rollNo,
+    });
+    const failedRule = rules.find((r) => !r.met);
+    if (failedRule) {
+      setErrorMsg(`Password policy failed: ${failedRule.label}`);
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Passwords do not match.');
+      return;
+    }
+
     setLoading(true);
     try {
-      await apiFetch<RegisterResponse>('/auth/register', {
+      const res = await apiFetch<{ message: string }>('/auth/student/register', {
         method: 'POST',
         body: JSON.stringify({
           name: name.trim(),
-          email: email.trim(),
+          roll_no: rollNo.trim(),
+          batch,
+          email: email.trim().toLowerCase(),
           password,
-          role: 'student',
-          roll_no: rollNo.trim() || undefined,
-          branch,
-          batch_division: batchDivision,
-          passout_year: Number(passoutYear),
+          confirm_password: confirmPassword,
         }),
       });
-      showToast('Account created! Sign in to verify your email with a 6-digit login code.', 'success');
+      showToast(res.message || 'Account created! Please sign in.', 'success');
       navigate('/login');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Registration failed';
+      const msg = err instanceof Error ? err.message : 'Details do not match our records. Contact your TPO.';
       setErrorMsg(msg);
       showToast(msg, 'error');
     } finally {
@@ -64,10 +82,20 @@ export const RegisterPage: React.FC = () => {
         </Link>
 
         <Card>
-          <h1 className="text-2xl font-display font-extrabold mb-1">Student Registration</h1>
-          <p className="text-sm text-muted mb-5">
-            Create your PlaceIQ account instantly, then sign in with your 2-step email verification code.
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <h1 className="text-2xl font-display font-extrabold">Student Registration</h1>
+            <Badge variant="highlight">MCA FY Roster</Badge>
+          </div>
+          <p className="text-sm text-muted mb-4">
+            Claim your MCA FY roster record with your Gmail address, then sign in with 2-step OTP verification.
           </p>
+
+          <div className="p-3 rounded-[12px] bg-surface-warm nb-border text-xs text-muted mb-4 flex items-start gap-2">
+            <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+            <span>
+              <strong>Privacy Notice:</strong> Parents&apos; names are never stored or displayed. Only your verified Gmail &amp; display name are kept.
+            </span>
+          </div>
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {errorMsg && (
@@ -79,87 +107,61 @@ export const RegisterPage: React.FC = () => {
                 {errorMsg}
               </div>
             )}
+
+            <Input
+              label="Full Name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Amit Rai"
+              required
+            />
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
-                label="Full Name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Aarav Sharma"
-                required
-              />
-              <Input
-                label="Roll Number (Optional)"
+                label="Roll No"
                 value={rollNo}
                 onChange={(e) => setRollNo(e.target.value)}
-                placeholder="CS2026001"
+                placeholder="e.g. 185"
+                required
+              />
+              <Select
+                label="Batch"
+                value={batch}
+                onChange={(e) => setBatch(e.target.value)}
+                options={['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` }))}
               />
             </div>
 
             <Input
-              label="College Email"
+              label="Gmail Address"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="aarav@placeiq.edu"
+              placeholder="yourname@gmail.com"
+              helperText="Only @gmail.com addresses are permitted"
               required
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Select
-                label="Program / Branch"
-                value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                options={[
-                  { value: 'MCA', label: 'MCA' },
-                  { value: 'CSE', label: 'CSE' },
-                  { value: 'IT', label: 'IT' },
-                  { value: 'ECE', label: 'ECE' },
-                ]}
-              />
-              <Select
-                label="Batch Division"
-                value={batchDivision}
-                onChange={(e) => setBatchDivision(e.target.value)}
-                options={['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` }))}
-              />
-              <Input
-                label="Passout Year"
-                type="number"
-                value={passoutYear}
-                onChange={(e) => setPassoutYear(e.target.value)}
-                min={2024}
-                max={2032}
-                required
-              />
-            </div>
-
-            <Input
-              label="Password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              helperText="Minimum 8 characters with uppercase, lowercase, and a number"
-              minLength={8}
-              required
+            <PasswordPolicyInput
+              password={password}
+              onPasswordChange={setPassword}
+              confirmPassword={confirmPassword}
+              onConfirmPasswordChange={setConfirmPassword}
+              minLength={10}
+              userName={name}
+              userEmail={email}
+              userRollNo={rollNo}
             />
 
             <Button type="submit" loading={loading} icon={<UserPlus className="w-4 h-4" />}>
-              Create Student Account
+              Claim Account &amp; Continue
             </Button>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-              <span>
-                Already registered?{' '}
-                <Link to="/login" className="font-display font-bold text-accent hover:underline">
-                  Sign in here
-                </Link>
-              </span>
-              <span>
-                MCA FY roster?{' '}
-                <Link to="/activate" className="font-display font-bold text-ink hover:underline">
-                  Activate Roll No
-                </Link>
-              </span>
+            <div className="text-center text-xs text-muted">
+              Already claimed your account?{' '}
+              <Link to="/login" className="font-display font-bold text-accent hover:underline">
+                Sign in here
+              </Link>
             </div>
           </form>
         </Card>

@@ -1,19 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Clock, GraduationCap, KeyRound, LogIn, RefreshCw, ShieldCheck } from 'lucide-react';
-import { Badge, Button, Card, Input, Modal, OtpInput } from '../components/ui';
-import { useAuth, UserRole } from '../context/AuthContext';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  Eye,
+  EyeOff,
+  GraduationCap,
+  KeyRound,
+  LogIn,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import { Badge, Button, Card, Input, Modal, OtpInput, PasswordPolicyInput } from '../components/ui';
+import { AuthUser, useAuth, UserRole } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ApiError, apiFetch } from '../lib/api';
-
-interface UserDto {
-  id: number;
-  name: string;
-  email: string | null;
-  role: UserRole;
-  is_active: boolean;
-  is_email_verified?: boolean;
-}
 
 interface LoginStep1Response {
   requires_otp: boolean;
@@ -22,12 +24,16 @@ interface LoginStep1Response {
   expires_in_seconds?: number;
   cooldown_seconds?: number;
   access_token?: string | null;
-  user?: UserDto | null;
+  user?: AuthUser | null;
 }
 
 interface VerifyOtpResponse {
   access_token: string;
-  user: UserDto;
+  user: AuthUser;
+}
+
+function isValidGmail(email: string): boolean {
+  return /^[a-z0-9._%+-]+@gmail\.com$/.test(email.trim().toLowerCase());
 }
 
 function formatCountdown(seconds: number): string {
@@ -38,14 +44,15 @@ function formatCountdown(seconds: number): string {
 }
 
 export const LoginPage: React.FC = () => {
-  const [identifier, setIdentifier] = useState('');
+  const [roleTab, setRoleTab] = useState<UserRole>('STUDENT');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [trustDevice, setTrustDevice] = useState(false);
+  const [showPw, setShowPw] = useState(false);
 
   // Step 2 OTP state
   const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
-  const [otpSessionId, setOtpSessionId] = useState<string>('');
-  const [maskedEmail, setMaskedEmail] = useState<string>('');
+  const [otpSessionId, setOtpSessionId] = useState('');
+  const [maskedEmail, setMaskedEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [expirySeconds, setExpirySeconds] = useState(300);
   const [resendCooldown, setResendCooldown] = useState(60);
@@ -54,12 +61,13 @@ export const LoginPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [otpHasError, setOtpHasError] = useState(false);
 
-  // Forgot Password modal state
+  // Forgot Password modal
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotStep, setForgotStep] = useState<'email' | 'reset'>('email');
   const [forgotEmail, setForgotEmail] = useState('');
   const [resetOtp, setResetOtp] = useState('');
   const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
   const [forgotStatus, setForgotStatus] = useState<string | null>(null);
   const [forgotLoading, setForgotLoading] = useState(false);
 
@@ -68,7 +76,7 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
 
   const routeForRole = (role: UserRole) =>
-    role === 'admin' ? '/admin' : role === 'recruiter' ? '/recruiter' : '/dashboard';
+    role === 'ADMIN' ? '/admin-panel' : role === 'TPO' ? '/tpo' : '/dashboard';
 
   useEffect(() => {
     if (step !== 'otp') return;
@@ -83,24 +91,30 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     setErrorMsg(null);
     setOtpHasError(false);
-    const trimmed = identifier.trim();
-    if (!trimmed || !password) {
-      setErrorMsg('Please enter your email and password.');
+
+    if (!isValidGmail(email)) {
+      setErrorMsg('Please enter a valid @gmail.com address.');
       return;
     }
+    if (!password) {
+      setErrorMsg('Please enter your password.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const body = trimmed.includes('@')
-        ? { email: trimmed, password, trust_device: trustDevice }
-        : { roll_no: trimmed, password, trust_device: trustDevice };
       const data = await apiFetch<LoginStep1Response>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+          role: roleTab,
+        }),
       });
 
       if (!data.requires_otp && data.access_token && data.user) {
         setSession(data.user, data.access_token);
-        showToast(`Welcome back, ${data.user.name}!`, 'success');
+        showToast(`Welcome, ${data.user.name}!`, 'success');
         navigate(routeForRole(data.user.role));
         return;
       }
@@ -108,12 +122,12 @@ export const LoginPage: React.FC = () => {
       setOtpSessionId(data.otp_session_id || '');
       setMaskedEmail(data.masked_email || '');
       setOtp('');
-      setExpirySeconds(data.expires_in_seconds ?? 300);
+      setExpirySeconds(data.expires_in_seconds ?? (roleTab === 'ADMIN' ? 180 : 300));
       setResendCooldown(data.cooldown_seconds ?? 60);
       setStep('otp');
-      showToast(`Login code sent to ${data.masked_email || 'your email'}.`, 'info');
+      showToast(`6-digit login code emailed to ${data.masked_email || 'your Gmail'}.`, 'info');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in failed';
+      const msg = err instanceof Error ? err.message : 'Invalid email or password';
       setErrorMsg(msg);
       showToast(msg, 'error');
     } finally {
@@ -127,14 +141,15 @@ export const LoginPage: React.FC = () => {
     setOtpHasError(false);
     if (expirySeconds <= 0) {
       setOtpHasError(true);
-      setErrorMsg('Your code has expired. Click Resend code to receive a new one.');
+      setErrorMsg('Your verification code has expired. Click Resend code or go back.');
       return;
     }
     if (otp.replace(/\D/g, '').length !== 6) {
       setOtpHasError(true);
-      setErrorMsg('Enter all 6 digits of your login code.');
+      setErrorMsg('Please enter all 6 digits of your login code.');
       return;
     }
+
     setLoading(true);
     try {
       const data = await apiFetch<VerifyOtpResponse>('/auth/login/verify-otp', {
@@ -142,11 +157,10 @@ export const LoginPage: React.FC = () => {
         body: JSON.stringify({
           otp_session_id: otpSessionId,
           otp,
-          trust_device: trustDevice,
         }),
       });
       setSession(data.user, data.access_token);
-      showToast(`Welcome, ${data.user.name}!`, 'success');
+      showToast(`Welcome back, ${data.user.name}!`, 'success');
       navigate(routeForRole(data.user.role));
     } catch (err) {
       setOtpHasError(true);
@@ -156,10 +170,10 @@ export const LoginPage: React.FC = () => {
           setErrorMsg(
             err.code === 'ACCOUNT_LOCKED'
               ? err.message
-              : 'Too many incorrect attempts. This code is now locked — please resend or go back to login.'
+              : 'Maximum wrong attempts reached. This code is locked.'
           );
         } else if (details.expired) {
-          setErrorMsg('Your verification code has expired. Click Resend code to request a fresh code.');
+          setErrorMsg('Verification code expired. Click Resend code to continue.');
         } else if (typeof details.remaining_attempts === 'number') {
           setErrorMsg(
             `Invalid or expired code (${details.remaining_attempts} attempt${
@@ -183,20 +197,20 @@ export const LoginPage: React.FC = () => {
     setOtpHasError(false);
     setLoading(true);
     try {
-      const res = await apiFetch<{ message: string; otp_session_id?: string; cooldown_seconds?: number }>(
-        '/auth/resend-otp',
-        {
-          method: 'POST',
-          body: JSON.stringify({ otp_session_id: otpSessionId }),
-        }
-      );
-      if (res.otp_session_id) {
-        setOtpSessionId(res.otp_session_id);
-      }
+      const res = await apiFetch<{
+        message: string;
+        otp_session_id?: string;
+        expires_in_seconds?: number;
+        cooldown_seconds?: number;
+      }>('/auth/resend-otp', {
+        method: 'POST',
+        body: JSON.stringify({ otp_session_id: otpSessionId }),
+      });
+      if (res.otp_session_id) setOtpSessionId(res.otp_session_id);
       setOtp('');
-      setExpirySeconds(300);
+      setExpirySeconds(res.expires_in_seconds ?? (roleTab === 'ADMIN' ? 180 : 300));
       setResendCooldown(res.cooldown_seconds ?? 60);
-      showToast('A fresh 6-digit login code has been emailed to you.', 'info');
+      showToast('A fresh 6-digit login code has been sent.', 'info');
     } catch (err) {
       if (err instanceof ApiError) {
         const details = (err.details || {}) as { retry_after?: number };
@@ -205,33 +219,30 @@ export const LoginPage: React.FC = () => {
         }
         setErrorMsg(err.message);
       } else {
-        setErrorMsg('Could not resend code right now.');
+        setErrorMsg('Unable to resend code right now.');
       }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDemoFill = (demoEmail: string, demoPass: string) => {
-    setIdentifier(demoEmail);
-    setPassword(demoPass);
-    setStep('credentials');
-    setErrorMsg(null);
-  };
-
   const handleForgotEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setForgotStatus(null);
+    if (!isValidGmail(forgotEmail)) {
+      setForgotStatus('Please enter a valid @gmail.com address.');
+      return;
+    }
     setForgotLoading(true);
     try {
       const res = await apiFetch<{ message: string }>('/auth/forgot-password', {
         method: 'POST',
-        body: JSON.stringify({ email: forgotEmail.trim() }),
+        body: JSON.stringify({ email: forgotEmail.trim().toLowerCase() }),
       });
       setForgotStatus(res.message);
       setForgotStep('reset');
     } catch (err) {
-      setForgotStatus(err instanceof Error ? err.message : 'Unable to send reset code.');
+      setForgotStatus(err instanceof Error ? err.message : 'Unable to process request.');
     } finally {
       setForgotLoading(false);
     }
@@ -240,12 +251,16 @@ export const LoginPage: React.FC = () => {
   const handleResetPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setForgotStatus(null);
+    if (resetPassword !== resetConfirm) {
+      setForgotStatus('Passwords do not match.');
+      return;
+    }
     setForgotLoading(true);
     try {
       const res = await apiFetch<{ message: string }>('/auth/reset-password', {
         method: 'POST',
         body: JSON.stringify({
-          email: forgotEmail.trim(),
+          email: forgotEmail.trim().toLowerCase(),
           otp: resetOtp,
           new_password: resetPassword,
         }),
@@ -255,6 +270,7 @@ export const LoginPage: React.FC = () => {
       setForgotStep('email');
       setResetOtp('');
       setResetPassword('');
+      setResetConfirm('');
       setForgotStatus(null);
     } catch (err) {
       setForgotStatus(err instanceof Error ? err.message : 'Invalid or expired code.');
@@ -262,6 +278,12 @@ export const LoginPage: React.FC = () => {
       setForgotLoading(false);
     }
   };
+
+  const tabs: Array<{ id: UserRole; label: string }> = [
+    { id: 'STUDENT', label: 'Student' },
+    { id: 'TPO', label: 'TPO' },
+    { id: 'ADMIN', label: 'Admin' },
+  ];
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 text-ink">
@@ -278,7 +300,37 @@ export const LoginPage: React.FC = () => {
             <>
               <div className="flex items-center justify-between gap-2 mb-4">
                 <h1 className="text-2xl font-display font-extrabold">Sign In</h1>
-                <Badge variant="highlight">2-Step Email OTP</Badge>
+                <Badge variant="highlight">Gmail + OTP</Badge>
+              </div>
+
+              {/* Three Role Tabs: Student | TPO | Admin */}
+              <div
+                role="tablist"
+                aria-label="Account role tabs"
+                className="grid grid-cols-3 gap-2 p-1.5 rounded-[14px] bg-surface-warm nb-border mb-4"
+              >
+                {tabs.map((t) => {
+                  const active = roleTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setRoleTab(t.id);
+                        setErrorMsg(null);
+                      }}
+                      className={`py-2 px-3 rounded-[10px] font-display font-extrabold text-xs transition-all ${
+                        active
+                          ? 'bg-highlight text-[#111111] nb-border nb-shadow-sm'
+                          : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
               </div>
 
               <form onSubmit={handleCredentialsSubmit} className="flex flex-col gap-4">
@@ -291,32 +343,40 @@ export const LoginPage: React.FC = () => {
                     {errorMsg}
                   </div>
                 )}
+
                 <Input
-                  label="Email Address"
-                  type="text"
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="you@college.edu or Roll No"
-                  required
-                />
-                <Input
-                  label="Password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  label="Gmail Address"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="yourname@gmail.com"
                   required
                 />
 
-                <label className="flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={trustDevice}
-                    onChange={(e) => setTrustDevice(e.target.checked)}
-                    className="w-4 h-4 accent-[#C8173F]"
-                  />
-                  <span>Trust this device for 30 days (ignored for TPO/Admin)</span>
-                </label>
+                <div className="flex flex-col gap-1.5 w-full">
+                  <label htmlFor="login-password" className="font-display font-bold text-sm text-ink">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="login-password"
+                      type={showPw ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••••••"
+                      required
+                      className="min-h-[44px] w-full rounded-[14px] bg-surface pl-3.5 pr-11 py-2 text-sm text-ink nb-border nb-shadow-sm placeholder:text-muted focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPw((s) => !s)}
+                      aria-label={showPw ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-muted hover:text-ink"
+                    >
+                      {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <button
@@ -330,52 +390,30 @@ export const LoginPage: React.FC = () => {
                   >
                     Forgot password?
                   </button>
-                  <Link to="/activate" className="font-display font-bold text-ink hover:underline">
-                    Activate MCA FY Roll No
-                  </Link>
-                  <Link to="/register" className="font-display font-bold hover:underline">
-                    Register
-                  </Link>
+                  {roleTab === 'STUDENT' && (
+                    <Link to="/register" className="font-display font-bold text-ink hover:underline">
+                      Student Roster Sign Up
+                    </Link>
+                  )}
                 </div>
 
                 <Button type="submit" loading={loading} icon={<LogIn className="w-4 h-4" />}>
                   Continue to Verification
                 </Button>
               </form>
-
-              <div className="mt-6 pt-4 border-t-2 border-ink">
-                <p className="text-xs font-display font-bold uppercase tracking-wider text-muted mb-2.5">
-                  Quick Staff / Demo Logins
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleDemoFill('tpo@placeiq.edu', 'Admin@123')}
-                  >
-                    TPO Admin
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleDemoFill('recruiter1@techcorp.com', 'Recruiter@123')}
-                  >
-                    Recruiter
-                  </Button>
-                </div>
-              </div>
             </>
           ) : (
             <form onSubmit={handleVerifyOtp} className="flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2">
                 <h1 className="text-2xl font-display font-extrabold">Enter login code</h1>
-                <Badge variant="highlight">Step 2 of 2</Badge>
+                <Badge variant="highlight">{roleTab} 2FA</Badge>
               </div>
 
               <div className="p-3 rounded-[12px] bg-surface-warm nb-border text-xs flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
                 <span>
-                  We sent a 6-digit login code to <strong>{maskedEmail || 'your registered email'}</strong>. Enter it below to complete sign-in.
+                  We emailed a 6-digit login code to <strong>{maskedEmail}</strong>. Enter it below to access your{' '}
+                  <strong>{roleTab}</strong> portal.
                 </span>
               </div>
 
@@ -445,18 +483,19 @@ export const LoginPage: React.FC = () => {
       <Modal
         open={forgotOpen}
         onClose={() => setForgotOpen(false)}
-        title={forgotStep === 'email' ? 'Reset Your Password' : 'Enter Password Reset Code'}
+        title={forgotStep === 'email' ? 'Reset Your Password' : 'Enter Reset Code & New Password'}
       >
         {forgotStep === 'email' ? (
           <form onSubmit={handleForgotEmailSubmit} className="flex flex-col gap-4">
             <p className="text-sm text-muted">
-              Enter your registered email address and we will send a 6-digit password reset code.
+              Enter your registered Gmail address to receive a 6-digit password reset code.
             </p>
             <Input
-              label="Email Address"
+              label="Gmail Address"
               type="email"
               value={forgotEmail}
               onChange={(e) => setForgotEmail(e.target.value)}
+              placeholder="yourname@gmail.com"
               required
             />
             {forgotStatus && (
@@ -476,14 +515,14 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
             <OtpInput value={resetOtp} onChange={setResetOtp} idPrefix="reset-otp" />
-            <Input
+            <PasswordPolicyInput
+              password={resetPassword}
+              onPasswordChange={setResetPassword}
+              confirmPassword={resetConfirm}
+              onConfirmPasswordChange={setResetConfirm}
+              minLength={roleTab === 'ADMIN' ? 12 : 10}
+              userEmail={forgotEmail}
               label="New Password"
-              type="password"
-              minLength={8}
-              value={resetPassword}
-              onChange={(e) => setResetPassword(e.target.value)}
-              helperText="Min 8 chars, 1 uppercase, 1 lowercase, 1 number"
-              required
             />
             <div className="flex items-center justify-between gap-2">
               <Button type="button" size="sm" variant="ghost" onClick={() => setForgotStep('email')}>

@@ -8,9 +8,9 @@ import { ProtectedRoute } from './routes/ProtectedRoute';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
-import { ActivatePage } from './pages/ActivatePage';
+import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
-import { AdminLayout, RecruiterLayout, StudentLayout } from './pages/RoleLayouts';
+import { AdminPanelLayout, StudentLayout, TpoLayout } from './pages/RoleLayouts';
 import { StudentOverviewPage } from './pages/student/StudentOverviewPage';
 import { ProfilePage } from './pages/student/ProfilePage';
 import { ResumeBuilderPage } from './pages/student/ResumeBuilderPage';
@@ -29,10 +29,7 @@ import { AdminBatchesPage } from './pages/admin/AdminBatchesPage';
 import { AdminAtRiskPage } from './pages/admin/AdminAtRiskPage';
 import { AdminDrivesPage } from './pages/admin/AdminDrivesPage';
 import { AdminReportsPage } from './pages/admin/AdminReportsPage';
-import { RecruiterHubPage } from './pages/recruiter/RecruiterHubPage';
-import { RecruiterCompanyPage } from './pages/recruiter/RecruiterCompanyPage';
-import { RecruiterJobsPage } from './pages/recruiter/RecruiterJobsPage';
-import { RecruiterCandidatesPage } from './pages/recruiter/RecruiterCandidatesPage';
+import { AdminPanelPage } from './pages/admin/AdminPanelPage';
 import { NotificationsPage } from './pages/common/NotificationsPage';
 import { AlumniStoriesPage } from './pages/common/AlumniStoriesPage';
 import { MarketTrendsPage } from './pages/common/MarketTrendsPage';
@@ -97,13 +94,13 @@ export const App: React.FC = () => {
                     <Route path="/" element={<LandingPage />} />
                     <Route path="/login" element={<LoginPage />} />
                     <Route path="/register" element={<RegisterPage />} />
-                    <Route path="/activate" element={<ActivatePage />} />
+                    <Route path="/accept-invite" element={<AcceptInvitePage />} />
                     <Route path="/403" element={<UnauthorizedPage />} />
 
                     <Route
                       path="/dashboard"
                       element={
-                        <ProtectedRoute allowedRoles={['student']}>
+                        <ProtectedRoute allowedRoles={['STUDENT']}>
                           <StudentLayout />
                         </ProtectedRoute>
                       }
@@ -114,7 +111,7 @@ export const App: React.FC = () => {
                     <Route
                       path="/student/*"
                       element={
-                        <ProtectedRoute allowedRoles={['student']}>
+                        <ProtectedRoute allowedRoles={['STUDENT']}>
                           <StudentLayout />
                         </ProtectedRoute>
                       }
@@ -135,14 +132,14 @@ export const App: React.FC = () => {
                       <Route path="notifications" element={<NotificationsPage />} />
                       <Route path="search" element={<GlobalSearchPage />} />
                       <Route path="settings" element={<SettingsPage />} />
-                      <Route path="*" element={<Navigate to="/student" replace />} />
+                      <Route path="*" element={<Navigate to="/dashboard" replace />} />
                     </Route>
 
                     <Route
-                      path="/admin/*"
+                      path="/tpo/*"
                       element={
-                        <ProtectedRoute allowedRoles={['admin']}>
-                          <AdminLayout />
+                        <ProtectedRoute allowedRoles={['TPO', 'ADMIN']}>
+                          <TpoLayout />
                         </ProtectedRoute>
                       }
                     >
@@ -158,26 +155,22 @@ export const App: React.FC = () => {
                       <Route path="notifications" element={<NotificationsPage />} />
                       <Route path="search" element={<GlobalSearchPage />} />
                       <Route path="settings" element={<SettingsPage />} />
-                      <Route path="*" element={<Navigate to="/admin" replace />} />
+                      <Route path="*" element={<Navigate to="/tpo" replace />} />
                     </Route>
 
                     <Route
-                      path="/recruiter/*"
+                      path="/admin-panel/*"
                       element={
-                        <ProtectedRoute allowedRoles={['recruiter']}>
-                          <RecruiterLayout />
+                        <ProtectedRoute allowedRoles={['ADMIN']}>
+                          <AdminPanelLayout />
                         </ProtectedRoute>
                       }
                     >
-                      <Route index element={<RecruiterHubPage />} />
-                      <Route path="company" element={<RecruiterCompanyPage />} />
-                      <Route path="jobs" element={<RecruiterJobsPage />} />
-                      <Route path="candidates" element={<RecruiterCandidatesPage />} />
-                      <Route path="trends" element={<MarketTrendsPage />} />
+                      <Route index element={<AdminPanelPage />} />
                       <Route path="notifications" element={<NotificationsPage />} />
                       <Route path="search" element={<GlobalSearchPage />} />
                       <Route path="settings" element={<SettingsPage />} />
-                      <Route path="*" element={<Navigate to="/recruiter" replace />} />
+                      <Route path="*" element={<Navigate to="/admin-panel" replace />} />
                     </Route>
 
                     <Route path="*" element={<Navigate to="/" replace />} />

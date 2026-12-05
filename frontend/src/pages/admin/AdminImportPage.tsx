@@ -43,7 +43,7 @@ export const AdminImportPage: React.FC = () => {
 
   const { data: history = [], isLoading: histLoading } = useQuery<ImportHistoryRow[]>({
     queryKey: ['admin-import-history'],
-    queryFn: () => apiFetch<ImportHistoryRow[]>('/admin/students/import-history'),
+    queryFn: () => apiFetch<ImportHistoryRow[]>('/tpo/students/import-history'),
   });
 
   const runImportApi = async (confirm: boolean) => {
@@ -51,8 +51,9 @@ export const AdminImportPage: React.FC = () => {
     const fd = new FormData();
     fd.append('file', csvFile);
     const token = localStorage.getItem('placeiq_access_token');
-    const res = await fetch(`${getApiBase()}/admin/students/import?confirm=${confirm}`, {
+    const res = await fetch(`${getApiBase()}/tpo/students/import?confirm=${confirm}`, {
       method: 'POST',
+      credentials: 'include',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       body: fd,
     });

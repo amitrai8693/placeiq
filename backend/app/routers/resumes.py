@@ -38,7 +38,7 @@ class ResumeExportRequest(BaseModel):
 @router.post("/export-pdf")
 def export_resume_pdf(
     payload: ResumeExportRequest,
-    _current_user: User = Depends(require_roles("student")),
+    _current_user: User = Depends(require_roles("STUDENT")),
 ):
     buf = io.BytesIO()
     doc = SimpleDocTemplate(

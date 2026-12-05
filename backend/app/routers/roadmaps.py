@@ -99,7 +99,7 @@ def compute_progress(plan: List[Dict]) -> Dict:
 
 @router.get("/me")
 def get_my_roadmap(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     roadmap = (
@@ -121,7 +121,7 @@ def get_my_roadmap(
 @router.post("/generate")
 def generate_roadmap(
     payload: GenerateRoadmapRequest,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     student = db.query(Student).filter(Student.user_id == current_user.id).first()
@@ -179,7 +179,7 @@ def generate_roadmap(
 def update_roadmap_task(
     roadmap_id: int,
     payload: TaskStatusRequest,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     if payload.status not in ("pending", "completed", "skipped"):

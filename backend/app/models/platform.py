@@ -4,6 +4,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -187,8 +188,13 @@ class AuditLog(Base):
     action = Column(String(120), nullable=False, index=True)
     target_type = Column(String(64), default="", nullable=False)
     target_id = Column(String(64), default="", nullable=False)
+    ip_address = Column(String(64), default="", nullable=False)
     details = Column(JSONType, default=dict, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index("ix_audit_logs_created_actor_action", "created_at", "actor_user_id", "action"),
+    )
 
 
 class EmailLog(Base):

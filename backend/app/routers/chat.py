@@ -26,7 +26,7 @@ class ChatRequest(BaseModel):
 
 @router.get("/history")
 def get_chat_history(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     rows = (
@@ -50,7 +50,7 @@ def get_chat_history(
 @router.post("/message")
 async def send_chat_message(
     payload: ChatRequest,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     now = time.time()
@@ -99,7 +99,7 @@ async def send_chat_message(
 @router.post("/stream")
 async def stream_chat_message(
     payload: ChatRequest,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     res = await send_chat_message(payload, current_user, db)

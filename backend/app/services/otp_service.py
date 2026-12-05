@@ -2,14 +2,14 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Optional, Tuple
 from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models.platform import AuditLog
-from app.models.user import OtpCode, User
+from app.models.user import OtpCode, SystemSetting, User
 from app.services.email_service import (
     build_otp_email_template,
     create_email_log_entry,
@@ -18,17 +18,35 @@ from app.services.email_service import (
 )
 
 RESEND_COOLDOWN_SECONDS = 60
-MAX_OTPS_PER_EMAIL_PER_HOUR = 5
-MAX_OTPS_PER_IP_PER_DAY = 20
-MAX_OTP_ATTEMPTS = 5
 ACCOUNT_LOCK_FAILURES = 10
 ACCOUNT_LOCK_MINUTES = 15
+ADMIN_OTP_LOCK_MINUTES = 30
 
 
 def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt is None:
         return None
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def get_runtime_security_limits(db: Session) -> dict:
+    settings = get_settings()
+    row = db.query(SystemSetting).filter(SystemSetting.id == 1).first()
+    if row:
+        return {
+            "otp_expiry_minutes": row.otp_expiry_minutes,
+            "admin_otp_expiry_minutes": row.admin_otp_expiry_minutes,
+            "max_otps_per_email_per_hour": row.max_otps_per_email_per_hour,
+            "max_otps_per_ip_per_day": row.max_otps_per_ip_per_day,
+            "maintenance_mode": row.maintenance_mode,
+        }
+    return {
+        "otp_expiry_minutes": settings.OTP_EXPIRY_MINUTES,
+        "admin_otp_expiry_minutes": settings.ADMIN_OTP_EXPIRY_MINUTES,
+        "max_otps_per_email_per_hour": 5,
+        "max_otps_per_ip_per_day": 20,
+        "maintenance_mode": False,
+    }
 
 
 def generate_otp_code() -> str:
@@ -50,7 +68,9 @@ def verify_otp_hash(user_id: int, purpose: str, code: str, expected_hash: str) -
 def is_user_locked(user: User, now: Optional[datetime] = None) -> bool:
     now = now or datetime.now(timezone.utc)
     locked_until = _ensure_utc(user.locked_until)
-    return bool(locked_until and locked_until > now)
+    if locked_until and locked_until > now:
+        return True
+    return False
 
 
 def record_failed_security_attempt(db: Session, user: User, now: Optional[datetime] = None) -> None:
@@ -58,11 +78,14 @@ def record_failed_security_attempt(db: Session, user: User, now: Optional[dateti
     user.failed_login_count = (user.failed_login_count or 0) + 1
     if user.failed_login_count >= ACCOUNT_LOCK_FAILURES:
         user.locked_until = now + timedelta(minutes=ACCOUNT_LOCK_MINUTES)
+        user.status = "LOCKED"
 
 
 def reset_failed_security_attempts(user: User) -> None:
     user.failed_login_count = 0
     user.locked_until = None
+    if user.status == "LOCKED":
+        user.status = "ACTIVE"
 
 
 def create_and_send_otp(
@@ -74,11 +97,12 @@ def create_and_send_otp(
     user_agent: str = "",
     background_tasks: Optional[BackgroundTasks] = None,
     enforce_cooldown: bool = True,
-) -> OtpCode:
+) -> Tuple[OtpCode, int]:
     settings = get_settings()
+    limits = get_runtime_security_limits(db)
     now = datetime.now(timezone.utc)
 
-    # 1. Per-IP daily limit (20/day)
+    # 1. Per-IP daily limit (default 20/day)
     if ip_address:
         day_ago = now - timedelta(hours=24)
         ip_cnt = (
@@ -86,17 +110,17 @@ def create_and_send_otp(
             .filter(OtpCode.ip_address == ip_address, OtpCode.created_at >= day_ago)
             .count()
         )
-        if ip_cnt >= MAX_OTPS_PER_IP_PER_DAY:
+        if ip_cnt >= limits["max_otps_per_ip_per_day"]:
             raise AppError(429, "RATE_LIMITED", "Too many verification code requests. Please try again later.")
 
-    # 2. Per-email hourly limit (5/hour)
+    # 2. Per-email hourly limit (default 5/hour)
     hour_ago = now - timedelta(hours=1)
     email_cnt = (
         db.query(OtpCode)
         .filter(OtpCode.user_id == user.id, OtpCode.created_at >= hour_ago)
         .count()
     )
-    if email_cnt >= MAX_OTPS_PER_EMAIL_PER_HOUR:
+    if email_cnt >= limits["max_otps_per_email_per_hour"]:
         raise AppError(429, "RATE_LIMITED", "Too many verification codes sent recently. Please try again later.")
 
     # 3. 60-second resend cooldown for same user + purpose
@@ -132,6 +156,10 @@ def create_and_send_otp(
     for old in active_olds:
         old.consumed_at = now
 
+    is_admin = user.role.upper() == "ADMIN"
+    expiry_minutes = limits["admin_otp_expiry_minutes"] if is_admin else limits["otp_expiry_minutes"]
+    max_attempts = 3 if is_admin else 5
+
     # 5. Generate new 6-digit code & store only HMAC-SHA256 hash
     code = generate_otp_code()
     session_id = secrets.token_urlsafe(24)
@@ -140,9 +168,9 @@ def create_and_send_otp(
         session_id=session_id,
         purpose=purpose,
         code_hash=hash_otp_code(user.id, purpose, code),
-        expires_at=now + timedelta(minutes=settings.OTP_EXPIRY_MINUTES),
+        expires_at=now + timedelta(minutes=expiry_minutes),
         attempts=0,
-        max_attempts=MAX_OTP_ATTEMPTS,
+        max_attempts=max_attempts,
         ip_address=(ip_address or "")[:64],
         user_agent=(user_agent or "")[:255],
     )
@@ -151,14 +179,13 @@ def create_and_send_otp(
     rendered = build_otp_email_template(
         code=code,
         purpose=purpose,
-        expiry_minutes=settings.OTP_EXPIRY_MINUTES,
+        expiry_minutes=expiry_minutes,
         app_name=settings.APP_NAME,
     )
     log_entry = create_email_log_entry(db, to_email, rendered.subject, purpose)
     db.commit()
     db.refresh(otp_row)
 
-    # Resolve session factory dynamically from db bind so test DBs receive updates cleanly
     session_factory = None
     bind = db.get_bind()
     if bind is not None:
@@ -166,32 +193,23 @@ def create_and_send_otp(
         session_factory = sessionmaker(autocommit=False, autoflush=False, bind=bind)
 
     prov = get_email_provider()
+    kwargs = {
+        "log_id": log_entry.id,
+        "to_email": to_email,
+        "subject": rendered.subject,
+        "html_body": rendered.html_body,
+        "text_body": rendered.text_body,
+        "provider": prov,
+    }
+    if session_factory is not None:
+        kwargs["session_factory"] = session_factory
+
     if background_tasks is not None:
-        kwargs = {
-            "log_id": log_entry.id,
-            "to_email": to_email,
-            "subject": rendered.subject,
-            "html_body": rendered.html_body,
-            "text_body": rendered.text_body,
-            "provider": prov,
-        }
-        if session_factory is not None:
-            kwargs["session_factory"] = session_factory
         background_tasks.add_task(deliver_email_with_retries, **kwargs)
     else:
-        deliver_kwargs = {
-            "log_id": log_entry.id,
-            "to_email": to_email,
-            "subject": rendered.subject,
-            "html_body": rendered.html_body,
-            "text_body": rendered.text_body,
-            "provider": prov,
-        }
-        if session_factory is not None:
-            deliver_kwargs["session_factory"] = session_factory
-        deliver_email_with_retries(**deliver_kwargs)
+        deliver_email_with_retries(**kwargs)
 
-    return otp_row
+    return otp_row, expiry_minutes * 60
 
 
 def verify_otp_by_session(
@@ -199,7 +217,8 @@ def verify_otp_by_session(
     session_id: str,
     purpose: str,
     code: str,
-) -> tuple[OtpCode, User]:
+    ip_address: str = "",
+) -> Tuple[OtpCode, User]:
     now = datetime.now(timezone.utc)
     otp_row = (
         db.query(OtpCode)
@@ -210,14 +229,14 @@ def verify_otp_by_session(
         raise AppError(400, "INVALID_OTP", "Invalid or expired code.")
 
     user = db.query(User).filter(User.id == otp_row.user_id).first()
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.status == "DISABLED":
         raise AppError(400, "INVALID_OTP", "Invalid or expired code.")
 
     if is_user_locked(user, now):
         raise AppError(
             423,
             "ACCOUNT_LOCKED",
-            "Account temporarily locked due to too many failed attempts. Try again later.",
+            "Account temporarily locked due to too many failed attempts. Please try again later.",
             {"locked": True},
         )
 
@@ -240,12 +259,17 @@ def verify_otp_by_session(
         otp_row.attempts += 1
         record_failed_security_attempt(db, user, now)
         if otp_row.attempts >= otp_row.max_attempts:
+            # Admin OTP: 3 wrong attempts -> 30-minute account lock
+            if user.role.upper() == "ADMIN":
+                user.locked_until = now + timedelta(minutes=ADMIN_OTP_LOCK_MINUTES)
+                user.status = "LOCKED"
             db.add(
                 AuditLog(
                     actor_user_id=user.id,
                     action="OTP_LOCKED",
                     target_type="otp_codes",
                     target_id=str(otp_row.id),
+                    ip_address=ip_address[:64],
                     details={"purpose": purpose, "attempts": otp_row.attempts},
                 )
             )
@@ -269,6 +293,7 @@ def verify_latest_otp_for_user(
     user: User,
     purpose: str,
     code: str,
+    ip_address: str = "",
 ) -> OtpCode:
     now = datetime.now(timezone.utc)
     if is_user_locked(user, now):
@@ -302,12 +327,16 @@ def verify_latest_otp_for_user(
         otp_row.attempts += 1
         record_failed_security_attempt(db, user, now)
         if otp_row.attempts >= otp_row.max_attempts:
+            if user.role.upper() == "ADMIN":
+                user.locked_until = now + timedelta(minutes=ADMIN_OTP_LOCK_MINUTES)
+                user.status = "LOCKED"
             db.add(
                 AuditLog(
                     actor_user_id=user.id,
                     action="OTP_LOCKED",
                     target_type="otp_codes",
                     target_id=str(otp_row.id),
+                    ip_address=ip_address[:64],
                     details={"purpose": purpose, "attempts": otp_row.attempts},
                 )
             )

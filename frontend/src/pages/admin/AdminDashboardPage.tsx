@@ -37,7 +37,7 @@ export const AdminDashboardPage: React.FC = () => {
   const { data, isLoading, refetch, isFetching } = useQuery<AdminAnalytics>({
     queryKey: ['admin-analytics', batchFilter],
     queryFn: () =>
-      apiFetch<AdminAnalytics>(batchFilter ? `/admin/analytics?batch=${batchFilter}` : '/admin/analytics'),
+      apiFetch<AdminAnalytics>(batchFilter ? `/tpo/analytics?batch=${batchFilter}` : '/tpo/analytics'),
   });
 
   if (isLoading || !data) {

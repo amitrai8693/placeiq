@@ -23,12 +23,12 @@ export const AdminReportsPage: React.FC = () => {
 
   const { data: announcements = [], isLoading } = useQuery<AnnouncementItem[]>({
     queryKey: ['admin-announcements'],
-    queryFn: () => apiFetch<AnnouncementItem[]>('/admin/announcements'),
+    queryFn: () => apiFetch<AnnouncementItem[]>('/tpo/announcements'),
   });
 
   const postMut = useMutation({
     mutationFn: () =>
-      apiFetch('/admin/announcements', {
+      apiFetch('/tpo/announcements', {
         method: 'POST',
         body: JSON.stringify({
           title,
@@ -50,7 +50,8 @@ export const AdminReportsPage: React.FC = () => {
   const downloadReport = async (format: 'xlsx' | 'pdf') => {
     try {
       const token = localStorage.getItem('placeiq_access_token');
-      const res = await fetch(`${getApiBase()}/admin/reports/export?format=${format}`, {
+      const res = await fetch(`${getApiBase()}/tpo/reports/export?format=${format}`, {
+        credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error('Report export failed');

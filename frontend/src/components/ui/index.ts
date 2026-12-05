@@ -17,3 +17,4 @@ export * from './FileUpload';
 export * from './Stepper';
 export * from './EmptyState';
 export * from './OtpInput';
+export * from './PasswordPolicyInput';

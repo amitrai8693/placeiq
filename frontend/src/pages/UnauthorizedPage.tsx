@@ -7,12 +7,12 @@ import { useAuth } from '../context/AuthContext';
 export const UnauthorizedPage: React.FC = () => {
   const { user } = useAuth();
   const home =
-    user?.role === 'admin'
-      ? '/admin'
-      : user?.role === 'recruiter'
-      ? '/recruiter'
-      : user?.role === 'student'
-      ? '/student'
+    user?.role === 'ADMIN'
+      ? '/admin-panel'
+      : user?.role === 'TPO'
+      ? '/tpo'
+      : user?.role === 'STUDENT'
+      ? '/dashboard'
       : '/login';
 
   return (

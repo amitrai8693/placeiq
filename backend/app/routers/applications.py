@@ -20,7 +20,7 @@ class ApplyRequest(BaseModel):
 
 @router.get("/me")
 def list_my_applications(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     rows = (
@@ -53,7 +53,7 @@ def list_my_applications(
 @router.post("", status_code=201)
 def apply_to_job(
     payload: ApplyRequest,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     student = db.query(Student).filter(Student.user_id == current_user.id).first()
@@ -119,7 +119,7 @@ def apply_to_job(
 @router.delete("/{application_id}", status_code=204)
 def withdraw_application(
     application_id: int,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     app = (

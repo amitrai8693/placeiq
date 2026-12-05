@@ -8,7 +8,6 @@ from app.core.config import get_settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.errors import register_exception_handlers
 from app.routers import (
-    activation,
     admin,
     analyzer,
     applications,
@@ -20,12 +19,12 @@ from app.routers import (
     predictions,
     projects,
     quizzes,
-    recruiter,
     resumes,
     roadmaps,
     roles,
     skills,
     students,
+    tpo,
 )
 from app.services.ml_service import load_models
 from app.services.otp_service import cleanup_old_otps
@@ -86,7 +85,8 @@ app.add_middleware(
 register_exception_handlers(app)
 
 app.include_router(auth.router, prefix="/api/v1")
-app.include_router(activation.router, prefix="/api/v1")
+app.include_router(admin.router, prefix="/api/v1")
+app.include_router(tpo.router, prefix="/api/v1")
 app.include_router(students.router, prefix="/api/v1")
 app.include_router(skills.router, prefix="/api/v1")
 app.include_router(projects.router, prefix="/api/v1")
@@ -97,8 +97,6 @@ app.include_router(roles.router, prefix="/api/v1")
 app.include_router(roadmaps.router, prefix="/api/v1")
 app.include_router(jobs.router, prefix="/api/v1")
 app.include_router(applications.router, prefix="/api/v1")
-app.include_router(admin.router, prefix="/api/v1")
-app.include_router(recruiter.router, prefix="/api/v1")
 app.include_router(quizzes.router, prefix="/api/v1")
 app.include_router(interviews.router, prefix="/api/v1")
 app.include_router(chat.router, prefix="/api/v1")
@@ -107,4 +105,4 @@ app.include_router(common.router, prefix="/api/v1")
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "app": settings.APP_NAME, "environment": settings.ENVIRONMENT}
+    return {"status": "ok", "app": settings.APP_NAME, "environment": settings.effective_env}

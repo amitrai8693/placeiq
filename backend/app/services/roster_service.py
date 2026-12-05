@@ -213,7 +213,8 @@ def commit_roster_csv(
                 name=item["display_name"],
                 email=None,
                 password_hash=unusable_hash,
-                role="student",
+                role="STUDENT",
+                status="ACTIVE",
                 is_active=True,
             )
             db.add(usr)

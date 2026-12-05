@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.errors import AppError
-from app.core.security import hash_password, validate_password_strength, verify_password
+from app.core.security import hash_password, validate_password_policy, verify_password
 from app.models.platform import AlumniStory, Notification
 from app.models.recruitment import Company, Job
 from app.models.student import Student
@@ -167,7 +167,12 @@ def change_password(
 ):
     if not verify_password(payload.current_password, current_user.password_hash):
         raise AppError(400, "INVALID_PASSWORD", "Current password is incorrect")
-    validate_password_strength(payload.new_password)
+    validate_password_policy(
+        payload.new_password,
+        role=current_user.role,
+        name=current_user.name,
+        email=current_user.email or "",
+    )
     current_user.password_hash = hash_password(payload.new_password)
     current_user.token_version = (current_user.token_version or 1) + 1
     db.commit()
@@ -187,7 +192,7 @@ def export_my_data(
             "role": current_user.role,
         }
     }
-    if current_user.role == "student":
+    if current_user.role == "STUDENT":
         st = db.query(Student).filter(Student.user_id == current_user.id).first()
         if st:
             payload["student_profile"] = serialize_profile(db, st).model_dump()
@@ -199,7 +204,7 @@ def delete_my_account(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if current_user.role == "admin":
+    if current_user.role == "ADMIN":
         raise AppError(403, "FORBIDDEN", "Primary TPO Admin account cannot be self-deleted")
     db.delete(current_user)
     db.commit()

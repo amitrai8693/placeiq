@@ -71,23 +71,23 @@ export const AdminDrivesPage: React.FC = () => {
 
   const { data: drives = [], isLoading } = useQuery<DriveItem[]>({
     queryKey: ['admin-drives'],
-    queryFn: () => apiFetch<DriveItem[]>('/admin/drives'),
+    queryFn: () => apiFetch<DriveItem[]>('/tpo/drives'),
   });
 
   const { data: companies = [] } = useQuery<CompanyOption[]>({
     queryKey: ['admin-companies'],
-    queryFn: () => apiFetch<CompanyOption[]>('/admin/companies'),
+    queryFn: () => apiFetch<CompanyOption[]>('/tpo/companies'),
   });
 
   const { data: driveApps = [], refetch: refetchApps } = useQuery<DriveApp[]>({
     queryKey: ['drive-apps', inspectDrive?.id],
-    queryFn: () => apiFetch<DriveApp[]>(`/admin/drives/${inspectDrive!.id}/applications`),
+    queryFn: () => apiFetch<DriveApp[]>(`/tpo/drives/${inspectDrive!.id}/applications`),
     enabled: Boolean(inspectDrive),
   });
 
   const createMut = useMutation({
     mutationFn: () =>
-      apiFetch<{ eligible_notified_count: number }>('/admin/drives', {
+      apiFetch<{ eligible_notified_count: number }>('/tpo/drives', {
         method: 'POST',
         body: JSON.stringify({
           company_id: Number(form.company_id),
@@ -112,7 +112,7 @@ export const AdminDrivesPage: React.FC = () => {
 
   const bulkMut = useMutation({
     mutationFn: () =>
-      apiFetch('/admin/drives/bulk-status', {
+      apiFetch('/tpo/drives/bulk-status', {
         method: 'PATCH',
         body: JSON.stringify({ application_ids: selectedAppIds, status: bulkStatus }),
       }),

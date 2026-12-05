@@ -1,13 +1,14 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { getApiBase } from '../lib/api';
 
-export type UserRole = 'student' | 'admin' | 'recruiter';
+export type UserRole = 'STUDENT' | 'TPO' | 'ADMIN';
 
 export interface AuthUser {
   id: number;
   name: string;
   email: string | null;
   role: UserRole;
+  status?: string;
   is_active: boolean;
   is_email_verified?: boolean;
 }

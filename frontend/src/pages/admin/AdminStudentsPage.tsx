@@ -58,19 +58,19 @@ export const AdminStudentsPage: React.FC = () => {
     queryKey: ['admin-students', search, batchDiv, claimedFilter, minComp],
     queryFn: () =>
       apiFetch(
-        `/admin/students?q=${encodeURIComponent(search)}&batch=${batchDiv}&claimed=${claimedFilter}&min_completeness=${minComp || 0}&page_size=350`
+        `/tpo/students?q=${encodeURIComponent(search)}&batch=${batchDiv}&claimed=${claimedFilter}&min_completeness=${minComp || 0}&page_size=350`
       ),
   });
 
   const { data: detail } = useQuery<StudentProfile>({
     queryKey: ['admin-student-detail', viewId],
-    queryFn: () => apiFetch<StudentProfile>(`/admin/students/${viewId}`),
+    queryFn: () => apiFetch<StudentProfile>(`/tpo/students/${viewId}`),
     enabled: Boolean(viewId),
   });
 
   const createMut = useMutation({
     mutationFn: () =>
-      apiFetch('/admin/students', {
+      apiFetch('/tpo/students', {
         method: 'POST',
         body: JSON.stringify({
           roll_no: newForm.roll_no,
@@ -92,7 +92,7 @@ export const AdminStudentsPage: React.FC = () => {
 
   const editMut = useMutation({
     mutationFn: () =>
-      apiFetch(`/admin/students/${editTarget!.user_id}`, {
+      apiFetch(`/tpo/students/${editTarget!.user_id}`, {
         method: 'PATCH',
         body: JSON.stringify(editForm),
       }),
@@ -108,7 +108,8 @@ export const AdminStudentsPage: React.FC = () => {
   const exportCsv = async () => {
     try {
       const token = localStorage.getItem('placeiq_access_token');
-      const res = await fetch(`${getApiBase()}/admin/students/export-csv?batch=${batchDiv}`, {
+      const res = await fetch(`${getApiBase()}/tpo/students/export-csv?batch=${batchDiv}`, {
+        credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error('Export failed');

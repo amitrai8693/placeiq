@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { Badge, Button, OtpInput, StatCard, Table } from '../components/ui';
+import { Badge, Button, OtpInput, PasswordPolicyInput, StatCard, Table } from '../components/ui';
 import { AccessibilityProvider, useAccessibility } from '../context/AccessibilityContext';
 
 const A11yProbe = () => {
@@ -92,5 +92,25 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
     const d1 = screen.getByLabelText('Digit 1 of 6');
     fireEvent.paste(d1, { clipboardData: { getData: () => '482910' } });
     expect(screen.getByTestId('otp-val').textContent).toBe('482910');
+  });
+
+  it('renders live PasswordPolicyInput checklist and strength meter', () => {
+    const PwHarness = () => {
+      const [pw, setPw] = useState('Valkyrie$99Grid!');
+      const [cpw, setCpw] = useState('Valkyrie$99Grid!');
+      return (
+        <PasswordPolicyInput
+          password={pw}
+          onPasswordChange={setPw}
+          confirmPassword={cpw}
+          onConfirmPasswordChange={setCpw}
+          userName="Amit Rai"
+          userEmail="amit@gmail.com"
+          userRollNo="185"
+        />
+      );
+    };
+    render(<PwHarness />);
+    expect(screen.getByText('Strong')).toBeInTheDocument();
   });
 });

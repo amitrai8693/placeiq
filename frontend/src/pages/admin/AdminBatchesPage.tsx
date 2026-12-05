@@ -57,23 +57,23 @@ export const AdminBatchesPage: React.FC = () => {
 
   const { data: batches = [], isLoading } = useQuery<BatchSummary[]>({
     queryKey: ['admin-batches'],
-    queryFn: () => apiFetch<BatchSummary[]>('/admin/batches'),
+    queryFn: () => apiFetch<BatchSummary[]>('/tpo/batches'),
   });
 
   const { data: detail, isLoading: detLoading } = useQuery<BatchDetail>({
     queryKey: ['admin-batch-detail', division],
-    queryFn: () => apiFetch<BatchDetail>(`/admin/batches/${division}`),
+    queryFn: () => apiFetch<BatchDetail>(`/tpo/batches/${division}`),
     enabled: Boolean(division),
   });
 
   const { data: approvals = [] } = useQuery<ApprovalRow[]>({
     queryKey: ['admin-approvals'],
-    queryFn: () => apiFetch<ApprovalRow[]>('/admin/approvals'),
+    queryFn: () => apiFetch<ApprovalRow[]>('/tpo/approvals'),
   });
 
   const remindMut = useMutation({
     mutationFn: (div: string) =>
-      apiFetch<{ division: string; reminded_count: number }>(`/admin/batches/${div}/remind`, {
+      apiFetch<{ division: string; reminded_count: number }>(`/tpo/batches/${div}/remind`, {
         method: 'POST',
       }),
     onSuccess: (res) => {
@@ -84,7 +84,7 @@ export const AdminBatchesPage: React.FC = () => {
 
   const decideMut = useMutation({
     mutationFn: ({ id, action }: { id: number; action: 'approve' | 'reject' }) =>
-      apiFetch<{ id: number; status: string; approval_code?: string }>(`/admin/approvals/${id}/decide`, {
+      apiFetch<{ id: number; status: string; approval_code?: string }>(`/tpo/approvals/${id}/decide`, {
         method: 'POST',
         body: JSON.stringify({ action }),
       }),
@@ -121,7 +121,7 @@ export const AdminBatchesPage: React.FC = () => {
       <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <Link to="/admin/batches" className="inline-flex items-center gap-1.5 text-xs font-display font-bold text-accent mb-1 hover:underline">
+            <Link to="/tpo/batches" className="inline-flex items-center gap-1.5 text-xs font-display font-bold text-accent mb-1 hover:underline">
               <ArrowLeft className="w-3.5 h-3.5" /> All Batches
             </Link>
             <h1 className="text-3xl font-display font-extrabold">
@@ -162,7 +162,7 @@ export const AdminBatchesPage: React.FC = () => {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {batches.map((b) => (
-          <Link key={b.division} to={`/admin/batches/${b.division}`}>
+          <Link key={b.division} to={`/tpo/batches/${b.division}`}>
             <Card interactive className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="font-display font-extrabold text-xl">Batch {b.division}</span>
@@ -260,7 +260,7 @@ export const AdminBatchesPage: React.FC = () => {
               sortable: true,
               sortValue: (b) => b.division,
               render: (b) => (
-                <Link to={`/admin/batches/${b.division}`} className="font-display font-extrabold text-accent hover:underline">
+                <Link to={`/tpo/batches/${b.division}`} className="font-display font-extrabold text-accent hover:underline">
                   MCA {b.year} — Batch {b.division}
                 </Link>
               ),

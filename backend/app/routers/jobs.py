@@ -89,7 +89,7 @@ def compute_job_match(student: Student, student_skills: List[str], job: Job) -> 
 def list_recommended_jobs(
     q: str = Query(default=""),
     only_eligible: bool = Query(default=False),
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     student = db.query(Student).filter(Student.user_id == current_user.id).first()

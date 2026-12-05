@@ -51,10 +51,11 @@ export async function apiFetch<T>(
   const isPublicAuthRoute =
     path.startsWith('/auth/login') ||
     path.startsWith('/auth/register') ||
+    path.startsWith('/auth/student/register') ||
+    path.startsWith('/auth/accept-invite') ||
     path.startsWith('/auth/forgot-password') ||
     path.startsWith('/auth/reset-password') ||
-    path.startsWith('/auth/resend-otp') ||
-    path.startsWith('/activate/');
+    path.startsWith('/auth/resend-otp');
   if (token && !isPublicAuthRoute) {
     headers.set('Authorization', `Bearer ${token}`);
   }

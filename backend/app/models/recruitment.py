@@ -35,7 +35,7 @@ class Recruiter(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     company_id = Column(Integer, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
 
-    user = relationship("User", back_populates="recruiter")
+    user = relationship("User")
     company = relationship("Company", back_populates="recruiters")
 
 

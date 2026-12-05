@@ -27,7 +27,7 @@ def list_skills(
 @router.post("/me", response_model=StudentSkillOut, status_code=201)
 def upsert_my_skill(
     payload: StudentSkillIn,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     skill = db.query(Skill).filter(Skill.id == payload.skill_id).first()
@@ -67,7 +67,7 @@ def upsert_my_skill(
 @router.delete("/me/{skill_id}", status_code=204)
 def delete_my_skill(
     skill_id: int,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     item = (

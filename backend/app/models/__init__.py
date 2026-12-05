@@ -1,4 +1,12 @@
-from app.models.user import OtpCode, TrustedDevice, User
+from app.models.user import (
+    Invite,
+    OtpCode,
+    SystemSetting,
+    TpoProfile,
+    TrustedDevice,
+    User,
+    UserSession,
+)
 from app.models.student import (
     ActivationChallenge,
     Batch,
@@ -38,8 +46,12 @@ from app.models.platform import (
 
 __all__ = [
     "User",
+    "TpoProfile",
+    "Invite",
     "OtpCode",
+    "UserSession",
     "TrustedDevice",
+    "SystemSetting",
     "Batch",
     "Student",
     "ImportHistory",

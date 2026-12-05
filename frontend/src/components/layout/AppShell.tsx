@@ -34,7 +34,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   };
 
   const basePrefix =
-    userRole === 'admin' ? '/admin' : userRole === 'recruiter' ? '/recruiter' : '/student';
+    userRole === 'ADMIN' ? '/admin-panel' : userRole === 'TPO' ? '/tpo' : '/student';
 
   return (
     <div className="min-h-screen flex text-ink">

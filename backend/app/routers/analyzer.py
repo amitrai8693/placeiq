@@ -25,7 +25,7 @@ async def analyze_uploaded_resume(
     file: UploadFile = File(...),
     jd_text: Optional[str] = Form(default=""),
     job_id: Optional[int] = Form(default=None),
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     filename = file.filename or "resume.pdf"
@@ -98,7 +98,7 @@ async def analyze_uploaded_resume(
 
 @router.get("/history")
 def get_analysis_history(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     rows = (
@@ -125,7 +125,7 @@ def get_analysis_history(
 
 @router.get("/open-jobs")
 def list_jobs_for_matcher(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     jobs = (

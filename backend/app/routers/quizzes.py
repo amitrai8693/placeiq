@@ -42,7 +42,7 @@ def list_quizzes(
 
 @router.get("/stats/me")
 def my_quiz_stats(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     attempts = (
@@ -143,7 +143,7 @@ def get_quiz_questions(
 def submit_quiz(
     quiz_id: int,
     payload: SubmitQuizRequest,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     qz = db.query(Quiz).filter(Quiz.id == quiz_id).first()

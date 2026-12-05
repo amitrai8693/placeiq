@@ -29,12 +29,12 @@ export const AdminAtRiskPage: React.FC = () => {
   const { data: students = [], isLoading, refetch } = useQuery<AtRiskStudent[]>({
     queryKey: ['admin-at-risk', batchFilter],
     queryFn: () =>
-      apiFetch<AtRiskStudent[]>(batchFilter ? `/admin/at-risk?batch=${batchFilter}` : '/admin/at-risk'),
+      apiFetch<AtRiskStudent[]>(batchFilter ? `/tpo/at-risk?batch=${batchFilter}` : '/tpo/at-risk'),
   });
 
   const nudgeMut = useMutation({
     mutationFn: () =>
-      apiFetch<{ notified_count: number }>('/admin/nudge', {
+      apiFetch<{ notified_count: number }>('/tpo/nudge', {
         method: 'POST',
         body: JSON.stringify({
           student_ids: selectedIds.length > 0 ? selectedIds : students.slice(0, 15).map((s) => s.user_id),

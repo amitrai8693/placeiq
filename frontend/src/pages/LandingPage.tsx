@@ -22,11 +22,11 @@ export const LandingPage: React.FC = () => {
   const { user } = useAuth();
 
   const dashboardPath =
-    user?.role === 'admin'
-      ? '/admin'
-      : user?.role === 'recruiter'
-      ? '/recruiter'
-      : '/student';
+    user?.role === 'ADMIN'
+      ? '/admin-panel'
+      : user?.role === 'TPO'
+      ? '/tpo'
+      : '/dashboard';
 
   return (
     <div className="min-h-screen text-ink">
@@ -61,8 +61,8 @@ export const LandingPage: React.FC = () => {
                 <Link to="/login">
                   <Button variant="secondary">Sign In</Button>
                 </Link>
-                <Link to="/activate">
-                  <Button variant="primary">Activate Account</Button>
+                <Link to="/register">
+                  <Button variant="primary">Student Registration</Button>
                 </Link>
               </>
             )}
@@ -93,9 +93,9 @@ export const LandingPage: React.FC = () => {
                   Launch Portal
                 </Button>
               </Link>
-              <Link to="/activate">
+              <Link to="/register">
                 <Button size="lg" variant="highlight">
-                  Activate MCA FY Roll No
+                  Claim MCA FY Roll No
                 </Button>
               </Link>
             </div>

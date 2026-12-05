@@ -34,7 +34,7 @@ def list_roles(
 def get_skill_gap(
     role_id: Optional[int] = Query(default=None),
     role_name: Optional[str] = Query(default=None),
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     student = db.query(Student).filter(Student.user_id == current_user.id).first()

@@ -32,7 +32,6 @@ from app.models import (  # noqa: E402
     Question,
     Quiz,
     QuizAttempt,
-    Recruiter,
     RoleCatalog,
     Skill,
     Student,
@@ -232,27 +231,14 @@ def seed():
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
-        if db.query(User).count() > 0:
+        if db.query(Skill).count() > 0:
             print("Database already seeded. Skipping duplicate seed.")
             return
 
         print("Seeding PlaceIQ database...")
         now = datetime.now(timezone.utc)
 
-        admin_hash = hash_password("Admin@123")
-        recruiter_hash = hash_password("Recruiter@123")
-        student_hash = hash_password("Student@123")
-
-        # 1. Admin
-        admin = User(
-            name="Dr. Meera Kulkarni (TPO)",
-            email="tpo@placeiq.edu",
-            password_hash=admin_hash,
-            role="admin",
-            is_active=True,
-        )
-        db.add(admin)
-        db.flush()
+        student_hash = hash_password("Seeded!Stud99")
 
         # 2. Skills
         skill_objs = []
@@ -261,7 +247,6 @@ def seed():
             db.add(sk)
             skill_objs.append(sk)
         db.flush()
-        skill_by_name = {s.name: s for s in skill_objs}
 
         # 3. Roles Catalog (20 roles)
         for r_name, req_skills, avg_lpa, desc in ROLES_CATALOG_DATA:
@@ -274,7 +259,7 @@ def seed():
                 )
             )
 
-        # 4. Companies (15) & Recruiters (2)
+        # 4. Companies (15)
         company_objs = []
         for idx, (c_name, ind, web, desc) in enumerate(COMPANIES_DATA, start=1):
             comp = Company(
@@ -287,24 +272,6 @@ def seed():
             db.add(comp)
             company_objs.append(comp)
         db.flush()
-
-        for r_idx, (r_email, r_name, comp) in enumerate(
-            [
-                ("recruiter1@techcorp.com", "Vikram Malhotra", company_objs[0]),
-                ("recruiter2@cloudnova.io", "Priya Nair", company_objs[1]),
-            ],
-            start=1,
-        ):
-            r_user = User(
-                name=r_name,
-                email=r_email,
-                password_hash=recruiter_hash,
-                role="recruiter",
-                is_active=True,
-            )
-            db.add(r_user)
-            db.flush()
-            db.add(Recruiter(user_id=r_user.id, company_id=comp.id))
 
         # 4b. Seed MCA FY Batches A-E
         for div in ("A", "B", "C", "D", "E"):
@@ -327,9 +294,10 @@ def seed():
 
                 u = User(
                     name=f"{fname} {lname}",
-                    email=f"student{i}@placeiq.edu",
+                    email=f"student{i}@gmail.com",
                     password_hash=student_hash,
-                    role="student",
+                    role="STUDENT",
+                    status="ACTIVE",
                     is_active=True,
                 )
                 db.add(u)
@@ -626,21 +594,21 @@ def seed():
                     body="Eligible CSE/IT/ECE students (CGPA >= 7.0, 0 backlogs) are invited to Auditorium A.",
                     event_date=now + timedelta(days=3),
                     category="Drive",
-                    created_by=admin.id,
+                    created_by=None,
                 ),
                 Announcement(
                     title="Resume Clinic & AI ATS Check Deadline",
                     body="Upload your latest PDF resume in PlaceIQ Resume Analyzer before Friday 5 PM.",
                     event_date=now + timedelta(days=5),
                     category="Workshop",
-                    created_by=admin.id,
+                    created_by=None,
                 ),
                 Announcement(
                     title="Mock Interview Marathon Week",
                     body="Complete at least 2 AI Mock Interviews across Technical and Behavioral tracks.",
                     event_date=now + timedelta(days=7),
                     category="Practice",
-                    created_by=admin.id,
+                    created_by=None,
                 ),
             ]
         )

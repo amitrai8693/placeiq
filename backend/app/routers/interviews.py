@@ -26,7 +26,7 @@ class AnswerRequest(BaseModel):
 @router.post("/start", status_code=201)
 def start_interview(
     payload: StartInterviewRequest,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     questions = get_interview_questions(payload.role, payload.difficulty)
@@ -65,7 +65,7 @@ def start_interview(
 async def submit_interview_answer(
     interview_id: int,
     payload: AnswerRequest,
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     interview = (
@@ -130,7 +130,7 @@ async def submit_interview_answer(
 
 @router.get("/history")
 def interview_history(
-    current_user: User = Depends(require_roles("student")),
+    current_user: User = Depends(require_roles("STUDENT")),
     db: Session = Depends(get_db),
 ):
     rows = (

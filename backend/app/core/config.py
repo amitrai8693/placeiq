@@ -7,37 +7,39 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     APP_NAME: str = "PlaceIQ"
-    ENVIRONMENT: str = "development"
     ENV: str = ""
+    ENVIRONMENT: str = "development"
     DEBUG: bool = True
 
     DATABASE_URL: str = "sqlite:///./placeiq.db"
 
+    JWT_SECRET: str = ""
     JWT_SECRET_KEY: str = "placeiq-dev-secret-key-change-in-production-64-chars-minimum"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    ADMIN_ACCESS_TOKEN_EXPIRE_MINUTES: int = 10
+    ADMIN_IDLE_TIMEOUT_MINUTES: int = 30
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     COOKIE_SECURE: bool = False
     NAME_HASH_SALT: str = "placeiq-mca-fy-name-salt-change-in-production"
     SEED_DEMO_DATA: bool = False
 
-    # Email & OTP
-    EMAIL_MODE: str = "console"  # smtp | resend | console
-    SMTP_HOST: str = "smtp.gmail.com"
-    SMTP_PORT: int = 587
-    SMTP_USER: str = ""
-    SMTP_PASSWORD: str = ""
+    # Email & Auth Policy
+    EMAIL_MODE: str = "console"  # console | resend | brevo
     RESEND_API_KEY: str = ""
-    EMAIL_FROM: str = "PlaceIQ <no-reply@placeiq.edu>"
+    BREVO_API_KEY: str = ""
+    EMAIL_FROM: str = "PlaceIQ <onboarding@resend.dev>"
     OTP_HMAC_SECRET: str = "placeiq-dev-otp-hmac-secret-change-in-production-64"
+    ALLOWED_EMAIL_DOMAINS: str = "gmail.com"
     OTP_EXPIRY_MINUTES: int = 5
+    ADMIN_OTP_EXPIRY_MINUTES: int = 3
+    ADMIN_2FA: bool = True
+    MAX_ADMINS: int = 3
     ROSTER_ACTIVATION_OTP: bool = True
     TRUSTED_DEVICE_DAYS: int = 30
 
-    CORS_ORIGINS: str = (
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,"
-        "https://placeiq86.vercel.app"
-    )
+    FRONTEND_URL: str = "http://localhost:5173"
+    CORS_ORIGINS: str = "http://localhost:5173,https://placeiq86.vercel.app"
 
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-2.5-flash"
@@ -58,16 +60,24 @@ class Settings(BaseSettings):
         return self.effective_env == "production"
 
     @property
+    def jwt_secret(self) -> str:
+        return (self.JWT_SECRET or self.JWT_SECRET_KEY).strip()
+
+    @property
+    def allowed_email_domains_list(self) -> List[str]:
+        return [d.strip().lower() for d in self.ALLOWED_EMAIL_DOMAINS.split(",") if d.strip()]
+
+    @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     @model_validator(mode="after")
     def _validate_security_constraints(self) -> "Settings":
         mode = (self.EMAIL_MODE or "console").strip().lower()
-        if mode not in ("smtp", "resend", "console"):
-            raise ValueError("EMAIL_MODE must be one of: smtp, resend, console")
+        if mode not in ("console", "resend", "brevo"):
+            raise ValueError("EMAIL_MODE must be one of: console, resend, brevo")
         if self.is_production and mode == "console":
-            raise ValueError("EMAIL_MODE='console' is forbidden when ENV/ENVIRONMENT=production")
+            raise ValueError("EMAIL_MODE='console' is forbidden when ENV=production")
         return self
 
     class Config:

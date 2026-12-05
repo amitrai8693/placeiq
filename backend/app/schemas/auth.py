@@ -3,34 +3,28 @@ from typing import Optional
 from pydantic import BaseModel, EmailStr, Field
 
 
-class RegisterRequest(BaseModel):
+class StudentRegisterRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
+    roll_no: str = Field(..., min_length=1, max_length=32)
+    batch: str = Field(..., min_length=1, max_length=4)
     email: EmailStr
-    password: str = Field(..., min_length=8, max_length=128)
-    role: str = Field(default="student")
-    roll_no: Optional[str] = Field(default=None, max_length=64)
-    branch: Optional[str] = Field(default="MCA", max_length=32)
-    passout_year: Optional[int] = Field(default=2028, ge=2020, le=2035)
-    batch_division: Optional[str] = Field(default="A", max_length=4)
+    password: str = Field(..., min_length=10, max_length=128)
+    confirm_password: str = Field(..., min_length=10, max_length=128)
 
 
 class RegisterResponse(BaseModel):
     message: str
-    email: str
 
 
 class LoginRequest(BaseModel):
-    email: Optional[EmailStr] = None
-    roll_no: Optional[str] = None
+    email: EmailStr
     password: str = Field(..., min_length=1, max_length=128)
-    trust_device: bool = False
+    role: str = Field(default="STUDENT")  # STUDENT | TPO | ADMIN
 
 
 class VerifyLoginOtpRequest(BaseModel):
     otp_session_id: str = Field(..., min_length=8, max_length=128)
-    otp: str = Field(..., min_length=4, max_length=12)
-    trust_device: bool = False
-    device_label: Optional[str] = Field(default=None, max_length=120)
+    otp: str = Field(..., min_length=6, max_length=12)
 
 
 class ResendOtpRequest(BaseModel):
@@ -43,8 +37,13 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     email: EmailStr
-    otp: str = Field(..., min_length=4, max_length=12)
-    new_password: str = Field(..., min_length=8, max_length=128)
+    otp: str = Field(..., min_length=6, max_length=12)
+    new_password: str = Field(..., min_length=10, max_length=128)
+
+
+class AcceptInviteRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    new_password: str = Field(..., min_length=10, max_length=128)
 
 
 class RefreshRequest(BaseModel):
@@ -56,6 +55,7 @@ class UserOut(BaseModel):
     name: str
     email: Optional[str] = None
     role: str
+    status: str = "ACTIVE"
     is_active: bool
     is_email_verified: bool = False
     email_verified_at: Optional[datetime] = None

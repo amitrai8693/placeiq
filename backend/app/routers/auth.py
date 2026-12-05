@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.deps import get_current_user
 from app.core.errors import AppError
 from app.core.security import (
     DUMMY_PASSWORD_HASH,
@@ -18,28 +17,38 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
-    validate_password_strength,
+    normalize_and_validate_gmail,
+    validate_password_policy,
     verify_password,
 )
 from app.models.platform import AuditLog, Notification
 from app.models.student import Student
-from app.models.user import OtpCode, TrustedDevice, User
+from app.models.user import Invite, OtpCode, User, UserSession
 from app.schemas.auth import (
+    AcceptInviteRequest,
     AuthResponse,
     ForgotPasswordRequest,
     LoginRequest,
     LoginStep1Response,
     RefreshRequest,
-    RegisterRequest,
     RegisterResponse,
     ResendOtpRequest,
     ResetPasswordRequest,
+    StudentRegisterRequest,
     UserOut,
     VerifyLoginOtpRequest,
 )
-from app.services.email_service import TEST_MAILBOX, mask_email
+from app.services.email_service import (
+    TEST_MAILBOX,
+    build_admin_login_alert_template,
+    create_email_log_entry,
+    deliver_email_with_retries,
+    get_email_provider,
+    mask_email,
+)
 from app.services.otp_service import (
     create_and_send_otp,
+    get_runtime_security_limits,
     is_user_locked,
     record_failed_security_attempt,
     reset_failed_security_attempts,
@@ -50,19 +59,33 @@ from app.services.otp_service import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 REFRESH_COOKIE_NAME = "placeiq_refresh_token"
-TRUSTED_DEVICE_COOKIE_NAME = "placeiq_trusted_device"
 
-# Per-IP auth rate limiter (e.g. login / forgot / resend probes)
+# Rate limiters per IP (5 per 15 min on student register; 40 per 15 min on general auth endpoints)
+_REGISTER_IP_ATTEMPTS: Dict[str, List[float]] = defaultdict(list)
 _AUTH_IP_ATTEMPTS: Dict[str, List[float]] = defaultdict(list)
-_AUTH_IP_WINDOW_SEC = 900
-_AUTH_IP_MAX_ATTEMPTS = 40
+_RATE_WINDOW_SEC = 900
+
+
+def _client_ip(request: Request) -> str:
+    return (request.client.host if request.client else "") or "unknown"
+
+
+def _check_register_ip_limit(request: Request) -> str:
+    ip = _client_ip(request)
+    now = time.time()
+    recent = [t for t in _REGISTER_IP_ATTEMPTS[ip] if now - t < _RATE_WINDOW_SEC]
+    if len(recent) >= 5:
+        raise AppError(429, "RATE_LIMITED", "Too many registration attempts. Please try again later.")
+    recent.append(now)
+    _REGISTER_IP_ATTEMPTS[ip] = recent
+    return ip
 
 
 def _check_auth_ip_limit(request: Request) -> str:
-    ip = (request.client.host if request.client else "") or "unknown"
+    ip = _client_ip(request)
     now = time.time()
-    recent = [t for t in _AUTH_IP_ATTEMPTS[ip] if now - t < _AUTH_IP_WINDOW_SEC]
-    if len(recent) >= _AUTH_IP_MAX_ATTEMPTS:
+    recent = [t for t in _AUTH_IP_ATTEMPTS[ip] if now - t < _RATE_WINDOW_SEC]
+    if len(recent) >= 40:
         raise AppError(429, "RATE_LIMITED", "Too many authentication requests. Please try again later.")
     recent.append(now)
     _AUTH_IP_ATTEMPTS[ip] = recent
@@ -97,90 +120,154 @@ def clear_refresh_cookie(response: Response, request: Request) -> None:
     )
 
 
-def _hash_device_token(raw_token: str) -> str:
+def _hash_token(raw: str) -> str:
     settings = get_settings()
-    return hashlib.sha256(f"{settings.OTP_HMAC_SECRET}:dev:{raw_token}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{settings.OTP_HMAC_SECRET}:{raw}".encode("utf-8")).hexdigest()
 
 
-@router.post("/register", response_model=RegisterResponse, status_code=201)
-def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)):
-    _check_auth_ip_limit(request)
-    if payload.role != "student":
-        raise AppError(403, "FORBIDDEN", "Self-registration is restricted to students")
+def _issue_session_and_tokens(
+    db: Session,
+    user: User,
+    request: Request,
+    response: Response,
+) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    ip = _client_ip(request)
+    device = (request.headers.get("user-agent") or "Browser")[:250]
 
-    validate_password_strength(payload.password)
-
-    clean_email = payload.email.strip().lower()
-    existing = db.query(User).filter(User.email == clean_email).first()
-    if existing:
-        raise AppError(409, "EMAIL_EXISTS", "An account with this email already exists")
-
-    roll_no = (payload.roll_no or "").strip() or f"PIQ{int(datetime.now(timezone.utc).timestamp())}"
-    existing_st = db.query(Student).filter(Student.roll_no == roll_no).first()
-    if existing_st:
-        if not existing_st.profile_claimed:
-            raise AppError(
-                409,
-                "ROLL_IN_ROSTER",
-                "This roll number is already in the MCA FY roster. Please activate your account using OTP/TPO approval on the Activate page.",
-            )
-        raise AppError(409, "ROLL_EXISTS", "Roll number is already registered")
-
-    user = User(
-        name=payload.name.strip(),
-        email=clean_email,
-        password_hash=hash_password(payload.password),
-        role="student",
-        is_active=True,
-        is_email_verified=False,
+    # Create session row first to obtain session ID for token binding
+    placeholder_hash = _hash_token(secrets.token_urlsafe(32))
+    sess = UserSession(
+        user_id=user.id,
+        refresh_token_hash=placeholder_hash,
+        device=device,
+        ip=ip[:64],
+        expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        last_activity_at=now,
     )
-    db.add(user)
+    db.add(sess)
     db.flush()
 
-    div = (payload.batch_division or "A").strip().upper()
-    if div not in ("A", "B", "C", "D", "E"):
-        div = "A"
-
-    student = Student(
-        user_id=user.id,
-        roll_no=roll_no,
-        display_name=payload.name.strip(),
-        program="MCA",
-        year="FY",
-        batch_division=div,
-        academic_year="2026-27",
-        semester=1,
-        profile_claimed=True,
-        branch=(payload.branch or "MCA").upper(),
-        passout_year=payload.passout_year or 2028,
-        cgpa=0.0,
-        backlogs=0,
-        tenth_pct=0.0,
-        twelfth_pct=0.0,
+    access_token = create_access_token(
+        str(user.id),
+        user.role,
+        token_version=user.token_version,
+        session_id=sess.id,
     )
-    db.add(student)
+    refresh_token = create_refresh_token(
+        str(user.id),
+        user.role,
+        token_version=user.token_version,
+        session_id=sess.id,
+    )
+    sess.refresh_token_hash = _hash_token(refresh_token)
+    set_refresh_cookie(response, request, refresh_token)
+    return access_token
+
+
+@router.post("/student/register", response_model=RegisterResponse, status_code=201)
+def student_register(
+    payload: StudentRegisterRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    ip = _check_register_ip_limit(request)
+
+    if payload.password != payload.confirm_password:
+        raise AppError(400, "PASSWORD_MISMATCH", "Passwords do not match.")
+
+    clean_gmail = normalize_and_validate_gmail(payload.email)
+    roll_key = payload.roll_no.strip()
+    batch_key = payload.batch.strip().upper()
+    clean_name = " ".join(payload.name.strip().split())
+
+    validate_password_policy(
+        payload.password,
+        role="STUDENT",
+        name=clean_name,
+        email=clean_gmail,
+        roll_no=roll_key,
+    )
+
+    generic_mismatch = "Details do not match our records. Contact your TPO."
+
+    # Roll No must exist in imported roster, be unclaimed, and match chosen batch
+    student = db.query(Student).filter(Student.roll_no == roll_key).first()
+    if (
+        not student
+        or student.profile_claimed
+        or not student.is_active
+        or student.batch_division.upper() != batch_key
+    ):
+        db.add(
+            AuditLog(
+                actor_user_id=None,
+                action="STUDENT_REGISTER_REJECTED",
+                target_type="students",
+                target_id="roster_mismatch",
+                ip_address=ip[:64],
+                details={"reason": "roster_mismatch"},
+            )
+        )
+        db.commit()
+        raise AppError(400, "ROSTER_MISMATCH", generic_mismatch)
+
+    # Gmail must be unique
+    if db.query(User).filter(User.email == clean_gmail).first():
+        db.add(
+            AuditLog(
+                actor_user_id=None,
+                action="STUDENT_REGISTER_REJECTED",
+                target_type="users",
+                target_id="duplicate_email",
+                ip_address=ip[:64],
+                details={"reason": "duplicate_email"},
+            )
+        )
+        db.commit()
+        raise AppError(400, "ROSTER_MISMATCH", generic_mismatch)
+
+    user = db.query(User).filter(User.id == student.user_id).first()
+    if not user:
+        raise AppError(400, "ROSTER_MISMATCH", generic_mismatch)
+
+    # Preserve privacy-safe display_name from roster (never overwrite with parents' names)
+    safe_display = student.display_name or user.name
+    now = datetime.now(timezone.utc)
+
+    user.name = safe_display
+    user.email = clean_gmail
+    user.password_hash = hash_password(payload.password)
+    user.role = "STUDENT"
+    user.status = "ACTIVE"
+    user.is_active = True
+    user.is_email_verified = False
+    user.password_changed_at = now
+    student.profile_claimed = True
+
     db.add(
         Notification(
             user_id=user.id,
-            title="Welcome to PlaceIQ!",
-            body="Sign in with your email OTP and complete your academic profile to unlock AI placement predictions.",
+            title="Account Claimed!",
+            body=f"Welcome {safe_display}! Sign in with your Gmail + 6-digit OTP and complete your profile to unlock AI predictions.",
             type="welcome",
         )
     )
     db.add(
         AuditLog(
             actor_user_id=user.id,
-            action="USER_REGISTERED",
+            action="STUDENT_REGISTERED",
             target_type="users",
             target_id=str(user.id),
-            details={"role": "student"},
+            ip_address=ip[:64],
+            details={"batch": batch_key},
         )
     )
     db.commit()
 
     return RegisterResponse(
-        message="Account created. Please sign in with your email and verification code.",
-        email=clean_email,
+        message="Account created! Sign in with your Gmail and 6-digit login code.",
     )
 
 
@@ -196,44 +283,34 @@ def login_step1(
     settings = get_settings()
     now = datetime.now(timezone.utc)
 
-    user: Optional[User] = None
-    if payload.email:
-        user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
-    elif payload.roll_no:
-        st = db.query(Student).filter(Student.roll_no == str(payload.roll_no).strip()).first()
-        if st:
-            if not st.profile_claimed:
-                raise AppError(
-                    403,
-                    "ACCOUNT_NOT_ACTIVATED",
-                    "Account not yet activated. Please activate your roll number first.",
-                )
-            user = db.query(User).filter(User.id == st.user_id).first()
-    else:
-        raise AppError(400, "MISSING_IDENTIFIER", "Provide email and password to sign in.")
+    clean_gmail = normalize_and_validate_gmail(payload.email)
+    requested_role = payload.role.strip().upper()
+    if requested_role not in ("STUDENT", "TPO", "ADMIN"):
+        raise AppError(400, "INVALID_ROLE", "Role tab must be STUDENT, TPO, or ADMIN.")
 
-    # Constant-timing password check (even when user doesn't exist)
+    user = db.query(User).filter(User.email == clean_gmail).first()
     pw_ok = verify_password(payload.password, user.password_hash if user else DUMMY_PASSWORD_HASH)
 
-    if not user or not user.email:
+    if not user or user.status == "INVITED":
         raise AppError(401, "INVALID_CREDENTIALS", "Invalid email or password")
 
-    if is_user_locked(user, now):
-        db.add(
-            AuditLog(
-                actor_user_id=user.id,
-                action="LOGIN_LOCKED_ATTEMPT",
-                target_type="users",
-                target_id=str(user.id),
-                details={"role": user.role},
+    # Lockout check
+    if is_user_locked(user, now) or user.status == "LOCKED":
+        if is_user_locked(user, now):
+            db.add(
+                AuditLog(
+                    actor_user_id=user.id,
+                    action="LOGIN_LOCKED_ATTEMPT",
+                    target_type="users",
+                    target_id=str(user.id),
+                    ip_address=ip[:64],
+                    details={"role": user.role},
+                )
             )
-        )
-        db.commit()
-        raise AppError(
-            423,
-            "ACCOUNT_LOCKED",
-            "Account temporarily locked due to too many failed attempts. Please try again later.",
-        )
+            db.commit()
+            raise AppError(423, "ACCOUNT_LOCKED", "Account temporarily locked. Please try again later.")
+        # Lock expired cleanly -> restore ACTIVE status
+        reset_failed_security_attempts(user)
 
     if not pw_ok:
         record_failed_security_attempt(db, user, now)
@@ -243,53 +320,61 @@ def login_step1(
                 action="LOGIN_FAILED",
                 target_type="users",
                 target_id=str(user.id),
+                ip_address=ip[:64],
                 details={"failed_count": user.failed_login_count},
             )
         )
         db.commit()
         raise AppError(401, "INVALID_CREDENTIALS", "Invalid email or password")
 
-    if not user.is_active:
-        raise AppError(403, "ACCOUNT_DISABLED", "Account is deactivated")
-
-    # Optional: Trusted device check (NEVER bypasses OTP for TPO/Admin)
-    raw_dev_cookie = request.cookies.get(TRUSTED_DEVICE_COOKIE_NAME)
-    if raw_dev_cookie and user.role != "admin":
-        dev_hash = _hash_device_token(raw_dev_cookie)
-        td = (
-            db.query(TrustedDevice)
-            .filter(
-                TrustedDevice.user_id == user.id,
-                TrustedDevice.token_hash == dev_hash,
-                TrustedDevice.revoked_at.is_(None),
+    # Role tab enforcement (never leak role mismatch vs password error)
+    if user.role.upper() != requested_role:
+        db.add(
+            AuditLog(
+                actor_user_id=user.id,
+                action="LOGIN_ROLE_TAB_MISMATCH",
+                target_type="users",
+                target_id=str(user.id),
+                ip_address=ip[:64],
+                details={"requested_role": requested_role},
             )
-            .first()
         )
-        exp = td.expires_at if (td and td.expires_at.tzinfo) else (td.expires_at.replace(tzinfo=timezone.utc) if td else None)
-        if td and exp and exp > now:
-            td.last_used_at = now
-            reset_failed_security_attempts(user)
-            db.add(
-                AuditLog(
-                    actor_user_id=user.id,
-                    action="LOGIN_SUCCESS_TRUSTED_DEVICE",
-                    target_type="users",
-                    target_id=str(user.id),
-                    details={"device_id": td.id},
-                )
+        db.commit()
+        raise AppError(401, "INVALID_CREDENTIALS", "Invalid email or password")
+
+    # Deactivated check (shown only after valid password + role check)
+    if not user.is_active or user.status == "DISABLED":
+        raise AppError(403, "ACCOUNT_DISABLED", "Your account is disabled. Contact the Admin.")
+
+    # Maintenance mode check
+    limits = get_runtime_security_limits(db)
+    if limits["maintenance_mode"] and user.role != "ADMIN":
+        raise AppError(503, "MAINTENANCE_MODE", "System is under maintenance. Please try again later.")
+
+    # Admin optional bypass ONLY when ADMIN_2FA is explicitly false (true by default)
+    if user.role == "ADMIN" and not settings.ADMIN_2FA:
+        user.last_login_at = now
+        user.last_login_ip = ip[:64]
+        access = _issue_session_and_tokens(db, user, request, response)
+        db.add(
+            AuditLog(
+                actor_user_id=user.id,
+                action="ADMIN_LOGIN_SUCCESS",
+                target_type="users",
+                target_id=str(user.id),
+                ip_address=ip[:64],
+                details={"2fa": False},
             )
-            db.commit()
-            acc = create_access_token(str(user.id), user.role, token_version=user.token_version)
-            ref = create_refresh_token(str(user.id), user.role, token_version=user.token_version)
-            set_refresh_cookie(response, request, ref)
-            return LoginStep1Response(
-                requires_otp=False,
-                access_token=acc,
-                user=UserOut.model_validate(user),
-            )
+        )
+        db.commit()
+        return LoginStep1Response(
+            requires_otp=False,
+            access_token=access,
+            user=UserOut.model_validate(user),
+        )
 
     ua = (request.headers.get("user-agent") or "")[:255]
-    otp_row = create_and_send_otp(
+    otp_row, expiry_sec = create_and_send_otp(
         db=db,
         user=user,
         purpose="login",
@@ -304,7 +389,7 @@ def login_step1(
         requires_otp=True,
         otp_session_id=otp_row.session_id,
         masked_email=mask_email(user.email),
-        expires_in_seconds=settings.OTP_EXPIRY_MINUTES * 60,
+        expires_in_seconds=expiry_sec,
         cooldown_seconds=60,
     )
 
@@ -314,42 +399,27 @@ def login_verify_otp(
     payload: VerifyLoginOtpRequest,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    _check_auth_ip_limit(request)
+    ip = _check_auth_ip_limit(request)
     settings = get_settings()
     _otp_row, user = verify_otp_by_session(
         db=db,
         session_id=payload.otp_session_id.strip(),
         purpose="login",
         code=payload.otp.strip(),
+        ip_address=ip,
     )
 
     now = datetime.now(timezone.utc)
     if not user.is_email_verified:
         user.is_email_verified = True
         user.email_verified_at = now
+    user.last_login_at = now
+    user.last_login_ip = ip[:64]
 
-    if payload.trust_device and user.role != "admin":
-        raw_dev_token = secrets.token_urlsafe(32)
-        ua_label = (payload.device_label or request.headers.get("user-agent") or "Trusted Browser")[:110]
-        db.add(
-            TrustedDevice(
-                user_id=user.id,
-                token_hash=_hash_device_token(raw_dev_token),
-                device_label=ua_label,
-                expires_at=now + timedelta(days=settings.TRUSTED_DEVICE_DAYS),
-            )
-        )
-        response.set_cookie(
-            key=TRUSTED_DEVICE_COOKIE_NAME,
-            value=raw_dev_token,
-            httponly=True,
-            secure=_cookie_secure_flag(request),
-            samesite="strict",
-            max_age=settings.TRUSTED_DEVICE_DAYS * 86400,
-            path="/api/v1/auth",
-        )
+    access_token = _issue_session_and_tokens(db, user, request, response)
 
     db.add(
         AuditLog(
@@ -357,16 +427,36 @@ def login_verify_otp(
             action="LOGIN_SUCCESS",
             target_type="users",
             target_id=str(user.id),
+            ip_address=ip[:64],
             details={"role": user.role},
         )
     )
-    db.commit()
+
+    # Send "New admin login" alert email on every successful Admin login
+    if user.role == "ADMIN" and user.email:
+        ua = (request.headers.get("user-agent") or "Browser")[:120]
+        alert = build_admin_login_alert_template(
+            login_time=now.strftime("%Y-%m-%d %H:%M:%S UTC"),
+            ip_address=ip,
+            device=ua,
+            app_name=settings.APP_NAME,
+        )
+        log_entry = create_email_log_entry(db, user.email, alert.subject, "admin_login_alert")
+        db.commit()
+        prov = get_email_provider()
+        background_tasks.add_task(
+            deliver_email_with_retries,
+            log_id=log_entry.id,
+            to_email=user.email,
+            subject=alert.subject,
+            html_body=alert.html_body,
+            text_body=alert.text_body,
+            provider=prov,
+        )
+    else:
+        db.commit()
+
     db.refresh(user)
-
-    access_token = create_access_token(str(user.id), user.role, token_version=user.token_version)
-    refresh_token = create_refresh_token(str(user.id), user.role, token_version=user.token_version)
-    set_refresh_cookie(response, request, refresh_token)
-
     return AuthResponse(
         access_token=access_token,
         user=UserOut.model_validate(user),
@@ -389,14 +479,13 @@ def resend_otp(
         .first()
     )
     if not existing:
-        # Never reveal session/account existence
         return {"message": "If eligible, a new code has been sent.", "cooldown_seconds": 60}
 
     user = db.query(User).filter(User.id == existing.user_id).first()
-    if not user or not user.email or not user.is_active:
+    if not user or not user.email or not user.is_active or user.status != "ACTIVE":
         return {"message": "If eligible, a new code has been sent.", "cooldown_seconds": 60}
 
-    new_otp = create_and_send_otp(
+    new_otp, expiry_sec = create_and_send_otp(
         db=db,
         user=user,
         purpose=existing.purpose,
@@ -409,6 +498,7 @@ def resend_otp(
     return {
         "message": "If eligible, a new code has been sent.",
         "otp_session_id": new_otp.session_id,
+        "expires_in_seconds": expiry_sec,
         "cooldown_seconds": 60,
     }
 
@@ -422,9 +512,10 @@ def forgot_password(
 ):
     ip = _check_auth_ip_limit(request)
     ua = (request.headers.get("user-agent") or "")[:255]
-    user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
+    clean_gmail = normalize_and_validate_gmail(payload.email)
+    user = db.query(User).filter(User.email == clean_gmail).first()
 
-    if user and user.email and user.is_active:
+    if user and user.email and user.is_active and user.status == "ACTIVE":
         try:
             create_and_send_otp(
                 db=db,
@@ -437,11 +528,10 @@ def forgot_password(
                 enforce_cooldown=False,
             )
         except AppError:
-            # Suppress rate-limit detail on forgot-password so account state never leaks
             pass
 
     return {
-        "message": "If an account exists for that email, a reset code has been sent.",
+        "message": "If an account exists for that Gmail, a reset code has been sent.",
     }
 
 
@@ -452,29 +542,101 @@ def reset_password(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    _check_auth_ip_limit(request)
-    validate_password_strength(payload.new_password)
+    ip = _check_auth_ip_limit(request)
+    clean_gmail = normalize_and_validate_gmail(payload.email)
 
-    user = db.query(User).filter(User.email == payload.email.strip().lower()).first()
-    if not user or not user.is_active:
+    user = db.query(User).filter(User.email == clean_gmail).first()
+    if not user or not user.is_active or user.status == "DISABLED":
         raise AppError(400, "INVALID_OTP", "Invalid or expired code.")
 
-    verify_latest_otp_for_user(db, user, "reset_password", payload.otp.strip())
+    roll_no = user.student.roll_no if (user.role == "STUDENT" and user.student) else ""
+    validate_password_policy(
+        payload.new_password,
+        role=user.role,
+        name=user.name,
+        email=clean_gmail,
+        roll_no=roll_no,
+    )
 
+    verify_latest_otp_for_user(db, user, "reset_password", payload.otp.strip(), ip_address=ip)
+
+    now = datetime.now(timezone.utc)
     user.password_hash = hash_password(payload.new_password)
+    user.password_changed_at = now
     user.token_version = (user.token_version or 1) + 1
+
+    # Revoke all active sessions on password reset
+    active_sessions = (
+        db.query(UserSession)
+        .filter(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+        .all()
+    )
+    for s in active_sessions:
+        s.revoked_at = now
+
     db.add(
         AuditLog(
             actor_user_id=user.id,
             action="PASSWORD_RESET",
             target_type="users",
             target_id=str(user.id),
+            ip_address=ip[:64],
             details={},
         )
     )
     db.commit()
     clear_refresh_cookie(response, request)
     return {"message": "Password updated successfully. All sessions have been signed out."}
+
+
+@router.post("/accept-invite")
+def accept_invite(
+    payload: AcceptInviteRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    ip = _check_auth_ip_limit(request)
+    token_hash = _hash_token(payload.token.strip())
+    inv = db.query(Invite).filter(Invite.token_hash == token_hash).first()
+
+    now = datetime.now(timezone.utc)
+    if not inv or inv.used_at is not None:
+        raise AppError(400, "INVALID_INVITE", "Invite link is invalid or has already been used.")
+    exp = inv.expires_at if inv.expires_at.tzinfo else inv.expires_at.replace(tzinfo=timezone.utc)
+    if now > exp:
+        raise AppError(400, "EXPIRED_INVITE", "Invite link has expired. Ask an Admin to resend the invite.")
+
+    user = db.query(User).filter(User.email == inv.email.lower(), User.role == inv.role).first()
+    if not user:
+        raise AppError(400, "INVALID_INVITE", "Invited account not found.")
+
+    validate_password_policy(
+        payload.new_password,
+        role=user.role,
+        name=user.name,
+        email=user.email or inv.email,
+    )
+
+    user.password_hash = hash_password(payload.new_password)
+    user.status = "ACTIVE"
+    user.is_active = True
+    user.is_email_verified = True
+    user.email_verified_at = now
+    user.password_changed_at = now
+    inv.used_at = now
+
+    db.add(
+        AuditLog(
+            actor_user_id=user.id,
+            action="INVITE_ACCEPTED",
+            target_type="invites",
+            target_id=str(inv.id),
+            ip_address=ip[:64],
+            details={"role": user.role},
+        )
+    )
+    db.commit()
+    return {"message": f"{user.role} account activated! Please sign in with your Gmail and 6-digit OTP."}
 
 
 @router.post("/refresh", response_model=AuthResponse)
@@ -494,6 +656,7 @@ def refresh_token(
             raise AppError(401, "INVALID_TOKEN", "Refresh token required")
         user_id = int(decoded["sub"])
         tv = decoded.get("tv")
+        sid = decoded.get("sid")
     except jwt.ExpiredSignatureError:
         raise AppError(401, "TOKEN_EXPIRED", "Refresh token expired")
     except AppError:
@@ -502,75 +665,53 @@ def refresh_token(
         raise AppError(401, "INVALID_TOKEN", "Invalid refresh token")
 
     user = db.query(User).filter(User.id == user_id).first()
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.status != "ACTIVE":
         raise AppError(401, "USER_INACTIVE", "User not found or inactive")
     if tv is not None and int(tv) != int(user.token_version):
         clear_refresh_cookie(response, request)
         raise AppError(401, "TOKEN_REVOKED", "Session invalidated. Please sign in again.")
 
-    new_access = create_access_token(str(user.id), user.role, token_version=user.token_version)
-    new_refresh = create_refresh_token(str(user.id), user.role, token_version=user.token_version)
-    set_refresh_cookie(response, request, new_refresh)
+    now = datetime.now(timezone.utc)
+    if sid is not None:
+        sess = db.query(UserSession).filter(UserSession.id == int(sid), UserSession.user_id == user.id).first()
+        if not sess or sess.revoked_at is not None or sess.refresh_token_hash != _hash_token(raw_refresh):
+            clear_refresh_cookie(response, request)
+            raise AppError(401, "SESSION_REVOKED", "Session has been revoked.")
+        settings = get_settings()
+        last_act = sess.last_activity_at if sess.last_activity_at.tzinfo else sess.last_activity_at.replace(tzinfo=timezone.utc)
+        if user.role == "ADMIN" and (now - last_act) > timedelta(minutes=settings.ADMIN_IDLE_TIMEOUT_MINUTES):
+            sess.revoked_at = now
+            db.commit()
+            clear_refresh_cookie(response, request)
+            raise AppError(401, "ADMIN_IDLE_TIMEOUT", "Admin session timed out due to inactivity.")
+        new_access = create_access_token(str(user.id), user.role, token_version=user.token_version, session_id=sess.id)
+        new_refresh = create_refresh_token(str(user.id), user.role, token_version=user.token_version, session_id=sess.id)
+        sess.refresh_token_hash = _hash_token(new_refresh)
+        sess.last_activity_at = now
+        db.commit()
+    else:
+        new_access = _issue_session_and_tokens(db, user, request, response)
+        db.commit()
+        return AuthResponse(access_token=new_access, user=UserOut.model_validate(user))
 
-    return AuthResponse(
-        access_token=new_access,
-        user=UserOut.model_validate(user),
-    )
+    set_refresh_cookie(response, request, new_refresh)
+    return AuthResponse(access_token=new_access, user=UserOut.model_validate(user))
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response):
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+    if raw_refresh:
+        sess = (
+            db.query(UserSession)
+            .filter(UserSession.refresh_token_hash == _hash_token(raw_refresh), UserSession.revoked_at.is_(None))
+            .first()
+        )
+        if sess:
+            sess.revoked_at = datetime.now(timezone.utc)
+            db.commit()
     clear_refresh_cookie(response, request)
     return {"message": "Signed out cleanly"}
-
-
-@router.get("/trusted-devices")
-def list_trusted_devices(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    now = datetime.now(timezone.utc)
-    rows = (
-        db.query(TrustedDevice)
-        .filter(TrustedDevice.user_id == current_user.id, TrustedDevice.revoked_at.is_(None))
-        .order_by(TrustedDevice.last_used_at.desc())
-        .all()
-    )
-    items = []
-    for r in rows:
-        exp = r.expires_at if r.expires_at.tzinfo else r.expires_at.replace(tzinfo=timezone.utc)
-        if exp > now:
-            items.append(
-                {
-                    "id": r.id,
-                    "device_label": r.device_label,
-                    "created_at": r.created_at,
-                    "last_used_at": r.last_used_at,
-                    "expires_at": r.expires_at,
-                }
-            )
-    return items
-
-
-@router.delete("/trusted-devices/{device_id}")
-def revoke_trusted_device(
-    device_id: int,
-    request: Request,
-    response: Response,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    td = (
-        db.query(TrustedDevice)
-        .filter(TrustedDevice.id == device_id, TrustedDevice.user_id == current_user.id)
-        .first()
-    )
-    if not td:
-        raise AppError(404, "NOT_FOUND", "Trusted device not found")
-    td.revoked_at = datetime.now(timezone.utc)
-    db.commit()
-    response.delete_cookie(key=TRUSTED_DEVICE_COOKIE_NAME, path="/api/v1/auth")
-    return {"message": "Trusted device revoked"}
 
 
 @router.get("/test-mailbox")

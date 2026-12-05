@@ -5,6 +5,11 @@ import { Badge, Button, Card, Input, PasswordPolicyInput, Select, evaluatePasswo
 import { useToast } from '../context/ToastContext';
 import { apiFetch } from '../lib/api';
 
+function isValidEmailFormat(email: string): boolean {
+  const clean = email.trim().toLowerCase();
+  return /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(clean);
+}
+
 function isValidGmail(email: string): boolean {
   const clean = email.trim().toLowerCase();
   return /^[a-z0-9._%+-]+@gmail\.com$/.test(clean);
@@ -19,6 +24,12 @@ export const RegisterPage: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    name?: string;
+    rollNo?: string;
+    batch?: string;
+    email?: string;
+  }>({});
 
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -26,16 +37,41 @@ export const RegisterPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setFieldErrors({});
 
-    if (!isValidGmail(email)) {
-      setErrorMsg('Please use a valid @gmail.com address.');
+    const cleanName = name.trim().replace(/\s+/g, ' ');
+    const cleanRoll = rollNo.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (cleanName.length < 2) {
+      const msg = 'Please enter your full name (at least 2 characters).';
+      setFieldErrors({ name: msg });
+      setErrorMsg(msg);
+      return;
+    }
+    if (!cleanRoll) {
+      const msg = 'Please enter your roll number.';
+      setFieldErrors({ rollNo: msg });
+      setErrorMsg(msg);
+      return;
+    }
+    if (!isValidEmailFormat(cleanEmail)) {
+      const msg = 'Please enter a valid email address (for example: yourname@gmail.com).';
+      setFieldErrors({ email: msg });
+      setErrorMsg(msg);
+      return;
+    }
+    if (!isValidGmail(cleanEmail)) {
+      const msg = 'Only @gmail.com email addresses are allowed for registration.';
+      setFieldErrors({ email: msg });
+      setErrorMsg(msg);
       return;
     }
     const rules = evaluatePasswordPolicy(password, {
       minLength: 10,
-      userName: name,
-      userEmail: email,
-      userRollNo: rollNo,
+      userName: cleanName,
+      userEmail: cleanEmail,
+      userRollNo: cleanRoll,
     });
     const failedRule = rules.find((r) => !r.met);
     if (failedRule) {
@@ -52,10 +88,10 @@ export const RegisterPage: React.FC = () => {
       const res = await apiFetch<{ message: string }>('/auth/student/register', {
         method: 'POST',
         body: JSON.stringify({
-          name: name.trim(),
-          roll_no: rollNo.trim(),
+          name: cleanName,
+          roll_no: cleanRoll,
           batch,
-          email: email.trim().toLowerCase(),
+          email: cleanEmail,
           password,
           confirm_password: confirmPassword,
         }),
@@ -63,7 +99,21 @@ export const RegisterPage: React.FC = () => {
       showToast(res.message || 'Account created! Please sign in.', 'success');
       navigate('/login');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Details do not match our records. Contact your TPO.';
+      const apiErr = err as { code?: string; message?: string };
+      const msg =
+        apiErr?.message || 'Registration failed. Please verify your details and try again.';
+      const code = apiErr?.code || '';
+      if (code === 'ROLL_NOT_FOUND' || code === 'ROLL_ALREADY_CLAIMED' || code === 'STUDENT_INACTIVE') {
+        setFieldErrors({ rollNo: msg });
+      } else if (code === 'BATCH_MISMATCH' || code === 'INVALID_BATCH') {
+        setFieldErrors({ batch: msg });
+      } else if (
+        code === 'EMAIL_ALREADY_REGISTERED' ||
+        code === 'INVALID_EMAIL' ||
+        code === 'EMAIL_DOMAIN_NOT_ALLOWED'
+      ) {
+        setFieldErrors({ email: msg });
+      }
       setErrorMsg(msg);
       showToast(msg, 'error');
     } finally {
@@ -97,7 +147,7 @@ export const RegisterPage: React.FC = () => {
             </span>
           </div>
 
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
             {errorMsg && (
               <div
                 role="alert"
@@ -113,6 +163,7 @@ export const RegisterPage: React.FC = () => {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Amit Rai"
+              error={fieldErrors.name}
               required
             />
 
@@ -122,12 +173,14 @@ export const RegisterPage: React.FC = () => {
                 value={rollNo}
                 onChange={(e) => setRollNo(e.target.value)}
                 placeholder="e.g. 185"
+                error={fieldErrors.rollNo}
                 required
               />
               <Select
                 label="Batch"
                 value={batch}
                 onChange={(e) => setBatch(e.target.value)}
+                error={fieldErrors.batch}
                 options={['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` }))}
               />
             </div>
@@ -139,6 +192,7 @@ export const RegisterPage: React.FC = () => {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="yourname@gmail.com"
               helperText="Only @gmail.com addresses are permitted"
+              error={fieldErrors.email}
               required
             />
 

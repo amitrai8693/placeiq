@@ -255,7 +255,7 @@ def test_student_registration_validation_rate_limit_and_privacy(client: TestClie
     )
     assert bad_dom.status_code == 400
 
-    # Roll not in roster -> generic mismatch message
+    # Roll not in roster -> specific error message
     no_roll = client.post(
         "/api/v1/auth/student/register",
         json={
@@ -267,10 +267,10 @@ def test_student_registration_validation_rate_limit_and_privacy(client: TestClie
             "confirm_password": STUDENT_PW_STRONG,
         },
     )
-    assert no_roll.status_code == 400
-    assert no_roll.json()["message"] == "Details do not match our records. Contact your TPO."
+    assert no_roll.status_code == 404
+    assert no_roll.json()["code"] == "ROLL_NOT_FOUND"
 
-    # Wrong batch for roll 1001 (1001 is Batch A, try B) -> identical generic message
+    # Wrong batch for roll 1001 (1001 is Batch A, try B) -> specific batch mismatch message
     wrong_batch = client.post(
         "/api/v1/auth/student/register",
         json={
@@ -283,7 +283,7 @@ def test_student_registration_validation_rate_limit_and_privacy(client: TestClie
         },
     )
     assert wrong_batch.status_code == 400
-    assert wrong_batch.json()["message"] == "Details do not match our records. Contact your TPO."
+    assert wrong_batch.json()["code"] == "BATCH_MISMATCH"
 
     # Valid claim succeeds with ZERO OTP emails sent
     ok_reg = client.post(
@@ -300,7 +300,7 @@ def test_student_registration_validation_rate_limit_and_privacy(client: TestClie
     assert ok_reg.status_code == 201, ok_reg.text
     assert len([m for m in TEST_MAILBOX if m["to_email"] == "s1001.ok@gmail.com"]) == 0
 
-    # Already claimed roll 1001 rejected with generic mismatch
+    # Already claimed roll 1001 rejected with specific already-claimed error
     already = client.post(
         "/api/v1/auth/student/register",
         json={
@@ -312,7 +312,7 @@ def test_student_registration_validation_rate_limit_and_privacy(client: TestClie
             "confirm_password": STUDENT_PW_STRONG,
         },
     )
-    assert already.status_code == 400 and already.json()["message"] == "Details do not match our records. Contact your TPO."
+    assert already.status_code == 409 and already.json()["code"] == "ROLL_ALREADY_CLAIMED"
 
     # Rate limit: 5 attempts / 15 min per IP -> 6th hits 429
     auth_router._REGISTER_IP_ATTEMPTS.clear()
@@ -549,3 +549,99 @@ def test_student_ml_lock_resume_analyzer_skill_gap_and_tpo_drives(client: TestCl
         },
     )
     assert drv.status_code == 201 and drv.json()["eligible_notified_count"] >= 1
+
+
+def test_student_registration_success_and_all_failure_cases(client: TestClient):
+    """Explicit test covering successful roster claim + every specific failure error."""
+    # 1. Non-Gmail email rejected
+    auth_router._REGISTER_IP_ATTEMPTS.clear()
+    non_gmail = client.post(
+        "/api/v1/auth/student/register",
+        json={
+            "name": "BatchA Student",
+            "roll_no": "1002",
+            "batch": "A",
+            "email": "student1002@outlook.com",
+            "password": STUDENT_PW_STRONG,
+            "confirm_password": STUDENT_PW_STRONG,
+        },
+    )
+    assert non_gmail.status_code == 400
+    assert non_gmail.json()["code"] == "EMAIL_DOMAIN_NOT_ALLOWED"
+
+    # 2. Weak password (< 10 chars) returns clean 400 WEAK_PASSWORD (not 422)
+    weak_pw = client.post(
+        "/api/v1/auth/student/register",
+        json={
+            "name": "BatchA Student",
+            "roll_no": "1002",
+            "batch": "A",
+            "email": "s1002.ok@gmail.com",
+            "password": "Short1!",
+            "confirm_password": "Short1!",
+        },
+    )
+    assert weak_pw.status_code == 400
+    assert weak_pw.json()["code"] == "WEAK_PASSWORD"
+    assert "at least 10 characters" in weak_pw.json()["message"]
+
+    # 3. Wrong roll number returns 404 ROLL_NOT_FOUND
+    wrong_roll = client.post(
+        "/api/v1/auth/student/register",
+        json={
+            "name": "BatchA Student",
+            "roll_no": "777777",
+            "batch": "A",
+            "email": "s1002.ok@gmail.com",
+            "password": STUDENT_PW_STRONG,
+            "confirm_password": STUDENT_PW_STRONG,
+        },
+    )
+    assert wrong_roll.status_code == 404
+    assert wrong_roll.json()["code"] == "ROLL_NOT_FOUND"
+
+    # 4. Wrong batch returns 400 BATCH_MISMATCH
+    wrong_batch = client.post(
+        "/api/v1/auth/student/register",
+        json={
+            "name": "BatchA Student",
+            "roll_no": "1002",
+            "batch": "D",
+            "email": "s1002.ok@gmail.com",
+            "password": STUDENT_PW_STRONG,
+            "confirm_password": STUDENT_PW_STRONG,
+        },
+    )
+    assert wrong_batch.status_code == 400
+    assert wrong_batch.json()["code"] == "BATCH_MISMATCH"
+
+    # 5. Successful registration (with spaces & leading zero normalization: ' 01002 ' -> '1002')
+    auth_router._REGISTER_IP_ATTEMPTS.clear()
+    ok = client.post(
+        "/api/v1/auth/student/register",
+        json={
+            "name": "BatchA Student",
+            "roll_no": " 01002 ",
+            "batch": "A",
+            "email": "s1002.ok@gmail.com",
+            "password": STUDENT_PW_STRONG,
+            "confirm_password": STUDENT_PW_STRONG,
+        },
+    )
+    assert ok.status_code == 201, ok.text
+    assert "Account created" in ok.json()["message"]
+
+    # 6. Duplicate Gmail on another unclaimed roll returns 409 EMAIL_ALREADY_REGISTERED
+    dup_gmail = client.post(
+        "/api/v1/auth/student/register",
+        json={
+            "name": "Another Student",
+            "roll_no": "1004",
+            "batch": "A",
+            "email": "s1002.ok@gmail.com",
+            "password": STUDENT_PW_STRONG,
+            "confirm_password": STUDENT_PW_STRONG,
+        },
+    )
+    assert dup_gmail.status_code == 409
+    assert dup_gmail.json()["code"] == "EMAIL_ALREADY_REGISTERED"

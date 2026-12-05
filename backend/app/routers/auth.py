@@ -174,13 +174,21 @@ def student_register(
 ):
     ip = _check_register_ip_limit(request)
 
-    if payload.password != payload.confirm_password:
-        raise AppError(400, "PASSWORD_MISMATCH", "Passwords do not match.")
+    clean_name = " ".join(payload.name.strip().split())
+    if len(clean_name) < 2:
+        raise AppError(400, "INVALID_NAME", "Please enter your full name (at least 2 characters).")
+
+    roll_key = payload.roll_no.strip()
+    if not roll_key:
+        raise AppError(400, "INVALID_ROLL_NO", "Please enter your roll number.")
+    if roll_key.isdigit():
+        roll_key = str(int(roll_key))
+
+    batch_key = payload.batch.strip().upper()
+    if batch_key not in ("A", "B", "C", "D", "E"):
+        raise AppError(400, "INVALID_BATCH", "Batch must be one of A, B, C, D, or E.")
 
     clean_gmail = normalize_and_validate_gmail(payload.email)
-    roll_key = payload.roll_no.strip()
-    batch_key = payload.batch.strip().upper()
-    clean_name = " ".join(payload.name.strip().split())
 
     validate_password_policy(
         payload.password,
@@ -190,28 +198,82 @@ def student_register(
         roll_no=roll_key,
     )
 
-    generic_mismatch = "Details do not match our records. Contact your TPO."
+    if payload.password != payload.confirm_password:
+        raise AppError(400, "PASSWORD_MISMATCH", "Passwords do not match.")
 
-    # Roll No must exist in imported roster, be unclaimed, and match chosen batch
+    # Roll No must exist in imported roster, be active, unclaimed, and match chosen batch
     student = db.query(Student).filter(Student.roll_no == roll_key).first()
-    if (
-        not student
-        or student.profile_claimed
-        or not student.is_active
-        or student.batch_division.upper() != batch_key
-    ):
+    if not student:
         db.add(
             AuditLog(
                 actor_user_id=None,
                 action="STUDENT_REGISTER_REJECTED",
                 target_type="students",
-                target_id="roster_mismatch",
+                target_id="roll_not_found",
                 ip_address=ip[:64],
-                details={"reason": "roster_mismatch"},
+                details={"reason": "roll_not_found"},
             )
         )
         db.commit()
-        raise AppError(400, "ROSTER_MISMATCH", generic_mismatch)
+        raise AppError(
+            404,
+            "ROLL_NOT_FOUND",
+            "Roll number not found in the MCA FY roster. Check your roll number or contact your TPO.",
+        )
+
+    if not student.is_active:
+        db.add(
+            AuditLog(
+                actor_user_id=None,
+                action="STUDENT_REGISTER_REJECTED",
+                target_type="students",
+                target_id="student_inactive",
+                ip_address=ip[:64],
+                details={"reason": "student_inactive"},
+            )
+        )
+        db.commit()
+        raise AppError(
+            403,
+            "STUDENT_INACTIVE",
+            "This roster account has been deactivated. Contact your TPO.",
+        )
+
+    if student.profile_claimed:
+        db.add(
+            AuditLog(
+                actor_user_id=None,
+                action="STUDENT_REGISTER_REJECTED",
+                target_type="students",
+                target_id="roll_already_claimed",
+                ip_address=ip[:64],
+                details={"reason": "roll_already_claimed"},
+            )
+        )
+        db.commit()
+        raise AppError(
+            409,
+            "ROLL_ALREADY_CLAIMED",
+            "This roll number is already registered. Please sign in or contact your TPO.",
+        )
+
+    if student.batch_division.upper() != batch_key:
+        db.add(
+            AuditLog(
+                actor_user_id=None,
+                action="STUDENT_REGISTER_REJECTED",
+                target_type="students",
+                target_id="batch_mismatch",
+                ip_address=ip[:64],
+                details={"reason": "batch_mismatch"},
+            )
+        )
+        db.commit()
+        raise AppError(
+            400,
+            "BATCH_MISMATCH",
+            "Selected batch does not match the roster record for this roll number.",
+        )
 
     # Gmail must be unique
     if db.query(User).filter(User.email == clean_gmail).first():
@@ -226,11 +288,15 @@ def student_register(
             )
         )
         db.commit()
-        raise AppError(400, "ROSTER_MISMATCH", generic_mismatch)
+        raise AppError(
+            409,
+            "EMAIL_ALREADY_REGISTERED",
+            "This Gmail address is already registered. Please sign in or use a different @gmail.com address.",
+        )
 
     user = db.query(User).filter(User.id == student.user_id).first()
     if not user:
-        raise AppError(400, "ROSTER_MISMATCH", generic_mismatch)
+        raise AppError(404, "ROLL_NOT_FOUND", "Student user record not found. Contact your TPO.")
 
     # Preserve privacy-safe display_name from roster (never overwrite with parents' names)
     safe_display = student.display_name or user.name

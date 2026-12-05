@@ -4,12 +4,12 @@ from pydantic import BaseModel, EmailStr, Field
 
 
 class StudentRegisterRequest(BaseModel):
-    name: str = Field(..., min_length=2, max_length=150)
+    name: str = Field(..., min_length=1, max_length=150)
     roll_no: str = Field(..., min_length=1, max_length=32)
     batch: str = Field(..., min_length=1, max_length=4)
-    email: EmailStr
-    password: str = Field(..., min_length=10, max_length=128)
-    confirm_password: str = Field(..., min_length=10, max_length=128)
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=1, max_length=128)
+    confirm_password: str = Field(..., min_length=1, max_length=128)
 
 
 class RegisterResponse(BaseModel):

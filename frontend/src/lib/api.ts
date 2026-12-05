@@ -68,9 +68,17 @@ export async function apiFetch<T>(
       headers,
     });
   } catch {
+    const isRemoteHost =
+      typeof window !== 'undefined' &&
+      !['localhost', '127.0.0.1'].includes(window.location.hostname);
+    const isLocalApi = API_BASE.includes('localhost') || API_BASE.includes('127.0.0.1');
+    const message =
+      isRemoteHost && isLocalApi
+        ? `No production backend URL is configured (VITE_API_URL defaults to ${API_BASE}). Configure VITE_API_URL in Vercel or run against http://localhost:5173.`
+        : `Cannot reach PlaceIQ API (${API_BASE}). Make sure the backend server is running and CORS allows this origin.`;
     throw new ApiError(0, {
       code: 'NETWORK_ERROR',
-      message: `Cannot reach PlaceIQ API (${API_BASE}). Make sure the backend server is running and CORS allows this origin.`,
+      message,
     });
   }
 

@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { Badge, Button, StatCard, Table } from '../components/ui';
+import { Badge, Button, OtpInput, StatCard, Table } from '../components/ui';
 import { AccessibilityProvider, useAccessibility } from '../context/AccessibilityContext';
 
 const A11yProbe = () => {
@@ -75,5 +76,21 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
     expect(screen.getByTestId('lt').textContent).toBe('true');
     expect(screen.getByTestId('rm').textContent).toBe('true');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  });
+
+  it('supports typing and pasting 6 digits in OtpInput', () => {
+    const Harness = () => {
+      const [code, setCode] = useState('');
+      return (
+        <div>
+          <OtpInput value={code} onChange={setCode} autoFocus={false} />
+          <span data-testid="otp-val">{code}</span>
+        </div>
+      );
+    };
+    render(<Harness />);
+    const d1 = screen.getByLabelText('Digit 1 of 6');
+    fireEvent.paste(d1, { clipboardData: { getData: () => '482910' } });
+    expect(screen.getByTestId('otp-val').textContent).toBe('482910');
   });
 });

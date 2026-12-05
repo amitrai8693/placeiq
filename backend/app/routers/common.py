@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.errors import AppError
-from app.core.security import hash_password, verify_password
+from app.core.security import hash_password, validate_password_strength, verify_password
 from app.models.platform import AlumniStory, Notification
 from app.models.recruitment import Company, Job
 from app.models.student import Student
@@ -167,7 +167,9 @@ def change_password(
 ):
     if not verify_password(payload.current_password, current_user.password_hash):
         raise AppError(400, "INVALID_PASSWORD", "Current password is incorrect")
+    validate_password_strength(payload.new_password)
     current_user.password_hash = hash_password(payload.new_password)
+    current_user.token_version = (current_user.token_version or 1) + 1
     db.commit()
     return {"message": "Password updated successfully"}
 

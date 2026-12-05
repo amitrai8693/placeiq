@@ -31,6 +31,8 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:
         raise AppError(401, "USER_INACTIVE", "User account not found or deactivated")
+    if payload.get("tv") is not None and int(payload.get("tv")) != int(user.token_version):
+        raise AppError(401, "TOKEN_REVOKED", "Session expired. Please sign in again.")
     return user
 
 

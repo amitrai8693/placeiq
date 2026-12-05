@@ -25,7 +25,7 @@ class ResumeExportRequest(BaseModel):
     target_role: str = ""
     summary: str = ""
     branch: str = ""
-    batch: int = 2026
+    passout_year: int = 2028
     cgpa: float = 0.0
     tenth_pct: float = 0.0
     twelfth_pct: float = 0.0
@@ -115,7 +115,7 @@ def export_resume_pdf(
     story.append(Paragraph("EDUCATION", sec_style))
     story.append(
         Paragraph(
-            f"<b>B.Tech in {esc(payload.branch)} (Batch {payload.batch})</b> — CGPA: {payload.cgpa:.2f}/10.0 | "
+            f"<b>{esc(payload.branch)} (Passout {payload.passout_year})</b> — CGPA: {payload.cgpa:.2f}/10.0 | "
             f"Class XII: {payload.twelfth_pct:.1f}% | Class X: {payload.tenth_pct:.1f}%",
             body_style,
         )

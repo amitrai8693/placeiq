@@ -67,8 +67,9 @@ class CertificationOut(CertificationIn):
 
 class StudentProfileUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    display_name: Optional[str] = Field(default=None, min_length=2, max_length=150)
     branch: Optional[str] = Field(default=None, max_length=32)
-    batch: Optional[int] = Field(default=None, ge=2020, le=2035)
+    passout_year: Optional[int] = Field(default=None, ge=2020, le=2035)
     cgpa: Optional[float] = Field(default=None, ge=0.0, le=10.0)
     backlogs: Optional[int] = Field(default=None, ge=0, le=20)
     tenth_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
@@ -83,15 +84,24 @@ class StudentProfileUpdate(BaseModel):
 class CompletenessOut(BaseModel):
     percentage: int
     missing: List[str]
+    ml_unlocked: bool
+    ml_missing: List[str]
 
 
 class StudentProfileOut(BaseModel):
     user_id: int
     name: str
-    email: str
+    display_name: str
+    email: Optional[str] = None
     roll_no: str
+    program: str
+    year: str
+    batch_division: str
+    academic_year: str
+    semester: int
+    profile_claimed: bool
     branch: str
-    batch: int
+    passout_year: int
     cgpa: float
     backlogs: int
     tenth_pct: float

@@ -19,8 +19,11 @@ from app.schemas.student import (
 router = APIRouter(prefix="/students", tags=["students"])
 
 
-def compute_completeness(student: Student, skills_cnt: int, proj_cnt: int, intern_cnt: int, cert_cnt: int) -> CompletenessOut:
+def compute_completeness(
+    student: Student, skills_cnt: int, proj_cnt: int, intern_cnt: int, cert_cnt: int, has_email: bool
+) -> CompletenessOut:
     checks = [
+        ("College / personal email added", has_email),
         ("CGPA entered", student.cgpa > 0),
         ("10th percentage entered", student.tenth_pct > 0),
         ("12th percentage entered", student.twelfth_pct > 0),
@@ -36,7 +39,22 @@ def compute_completeness(student: Student, skills_cnt: int, proj_cnt: int, inter
     passed = sum(1 for _, ok in checks if ok)
     missing = [label for label, ok in checks if not ok]
     pct = round((passed / len(checks)) * 100)
-    return CompletenessOut(percentage=pct, missing=missing)
+
+    # Minimum required profile fields to unlock ML Placement Prediction
+    ml_checks = [
+        ("CGPA (> 0)", student.cgpa > 0),
+        ("10th percentage (> 0)", student.tenth_pct > 0),
+        ("12th percentage (> 0)", student.twelfth_pct > 0),
+        ("At least 3 verified skills", skills_cnt >= 3),
+        ("At least 1 project", proj_cnt >= 1),
+    ]
+    ml_missing = [label for label, ok in ml_checks if not ok]
+    return CompletenessOut(
+        percentage=pct,
+        missing=missing,
+        ml_unlocked=(len(ml_missing) == 0),
+        ml_missing=ml_missing,
+    )
 
 
 def serialize_profile(db: Session, student: Student) -> StudentProfileOut:
@@ -62,16 +80,29 @@ def serialize_profile(db: Session, student: Student) -> StudentProfileOut:
     certs = db.query(Certification).filter(Certification.student_id == student.user_id).all()
 
     completeness = compute_completeness(
-        student, len(skills), len(projects), len(internships), len(certs)
+        student,
+        len(skills),
+        len(projects),
+        len(internships),
+        len(certs),
+        bool(user and user.email),
     )
 
+    disp = student.display_name or (user.name if user else "")
     return StudentProfileOut(
         user_id=student.user_id,
-        name=user.name if user else "",
-        email=user.email if user else "",
+        name=disp,
+        display_name=disp,
+        email=user.email if user else None,
         roll_no=student.roll_no,
+        program=student.program,
+        year=student.year,
+        batch_division=student.batch_division,
+        academic_year=student.academic_year,
+        semester=student.semester,
+        profile_claimed=student.profile_claimed,
         branch=student.branch,
-        batch=student.batch,
+        passout_year=student.passout_year,
         cgpa=student.cgpa,
         backlogs=student.backlogs,
         tenth_pct=student.tenth_pct,
@@ -110,12 +141,15 @@ def update_my_profile(
     if not student:
         raise AppError(404, "STUDENT_NOT_FOUND", "Student profile not found")
 
-    if payload.name is not None:
-        current_user.name = payload.name.strip()
+    new_name = payload.display_name or payload.name
+    if new_name is not None:
+        cleaned = " ".join(new_name.strip().split())
+        current_user.name = cleaned
+        student.display_name = cleaned
 
     for field in [
         "branch",
-        "batch",
+        "passout_year",
         "cgpa",
         "backlogs",
         "tenth_pct",

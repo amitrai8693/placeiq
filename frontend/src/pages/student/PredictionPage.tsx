@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, CheckCircle2, Gauge, RotateCcw, ShieldCheck, Sliders } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Gauge, Lock, RotateCcw, ShieldCheck, Sliders } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Badge, Button, Card, ProgressRing, Skeleton } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
 
@@ -27,8 +28,11 @@ interface ModelMetadata {
 }
 
 interface PredictionResponse {
+  locked?: boolean;
+  ml_missing?: string[];
+  completeness_pct?: number;
   probability: number;
-  risk_level: 'Low' | 'Medium' | 'High';
+  risk_level: 'Low' | 'Medium' | 'High' | 'Locked';
   predicted_package_band: string;
   estimated_lpa: number;
   factors: ShapFactor[];
@@ -81,6 +85,44 @@ export const PredictionPage: React.FC = () => {
       <div className="flex flex-col gap-5">
         <Skeleton className="h-32 w-full" />
         <Skeleton className="h-96 w-full" />
+      </div>
+    );
+  }
+
+  if (baseline.locked) {
+    return (
+      <div className="flex flex-col gap-6 max-w-2xl">
+        <div>
+          <h1 className="text-3xl font-display font-extrabold">ML Placement Predictor</h1>
+          <p className="text-sm text-muted mt-1">
+            Complete the minimum profile fields to unlock explainable placement predictions.
+          </p>
+        </div>
+        <Card warm className="flex flex-col gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-[14px] bg-accent text-white nb-border flex items-center justify-center shrink-0">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-xl font-display font-extrabold">Prediction Locked Until Profile Ready</h2>
+              <p className="text-xs text-muted">
+                Current completeness: {baseline.completeness_pct ?? 0}%. Fill the required baseline items below:
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(baseline.ml_missing || []).map((item) => (
+              <Badge key={item} variant="warning">
+                Required: {item}
+              </Badge>
+            ))}
+          </div>
+          <div>
+            <Link to="/student/profile">
+              <Button variant="primary">Go to Profile &amp; Skills</Button>
+            </Link>
+          </div>
+        </Card>
       </div>
     );
   }

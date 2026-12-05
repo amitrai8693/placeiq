@@ -1,12 +1,14 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
-from app.core.database import Base, engine
+from app.core.database import Base, SessionLocal, engine
 from app.core.errors import register_exception_handlers
 from app.routers import (
+    activation,
     admin,
     analyzer,
     applications,
@@ -26,8 +28,21 @@ from app.routers import (
     students,
 )
 from app.services.ml_service import load_models
+from app.services.otp_service import cleanup_old_otps
 
 settings = get_settings()
+
+
+async def _otp_cleanup_loop():
+    while True:
+        await asyncio.sleep(3600)
+        db = SessionLocal()
+        try:
+            cleanup_old_otps(db)
+        except Exception:
+            pass
+        finally:
+            db.close()
 
 
 @asynccontextmanager
@@ -35,7 +50,20 @@ async def lifespan(_app: FastAPI):
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     Base.metadata.create_all(bind=engine)
     load_models()
-    yield
+    db = SessionLocal()
+    try:
+        cleanup_old_otps(db)
+    finally:
+        db.close()
+    cleanup_task = asyncio.create_task(_otp_cleanup_loop())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(
@@ -50,7 +78,6 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
-    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -59,6 +86,7 @@ app.add_middleware(
 register_exception_handlers(app)
 
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(activation.router, prefix="/api/v1")
 app.include_router(students.router, prefix="/api/v1")
 app.include_router(skills.router, prefix="/api/v1")
 app.include_router(projects.router, prefix="/api/v1")

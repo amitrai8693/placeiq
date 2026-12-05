@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, FileSpreadsheet, Upload } from 'lucide-react';
+import { Download, Edit3, Eye, Plus } from 'lucide-react';
 import {
   Badge,
   Button,
-  Card,
   Drawer,
-  FileUpload,
   Input,
+  Modal,
   SearchBar,
   Select,
   Skeleton,
@@ -21,10 +20,17 @@ import { StudentProfile } from '../../types/student';
 interface AdminStudentRow {
   user_id: number;
   name: string;
-  email: string;
+  display_name: string;
+  email: string | null;
   roll_no: string;
+  program: string;
+  year: string;
+  batch_division: string;
   branch: string;
-  batch: number;
+  passout_year: number;
+  profile_claimed: boolean;
+  is_active: boolean;
+  completeness_pct: number;
   cgpa: number;
   backlogs: number;
   target_role: string;
@@ -33,28 +39,26 @@ interface AdminStudentRow {
   risk_level: string;
 }
 
-interface CsvImportResponse {
-  imported_count: number;
-  error_count: number;
-  errors: Array<{ row: number; email: string; reason: string }>;
-}
-
 export const AdminStudentsPage: React.FC = () => {
   const qc = useQueryClient();
   const { showToast } = useToast();
   const [search, setSearch] = useState('');
-  const [branch, setBranch] = useState('');
-  const [minCgpa, setMinCgpa] = useState('0');
-  const [risk, setRisk] = useState('');
-  const [csvFile, setCsvFile] = useState<File | null>(null);
-  const [csvReport, setCsvReport] = useState<CsvImportResponse | null>(null);
+  const [batchDiv, setBatchDiv] = useState('');
+  const [claimedFilter, setClaimedFilter] = useState('');
+  const [minComp, setMinComp] = useState('0');
   const [viewId, setViewId] = useState<number | null>(null);
 
+  const [addOpen, setAddOpen] = useState(false);
+  const [newForm, setNewForm] = useState({ roll_no: '', display_name: '', batch_division: 'A', email: '', phone: '' });
+
+  const [editTarget, setEditTarget] = useState<AdminStudentRow | null>(null);
+  const [editForm, setEditForm] = useState({ display_name: '', batch_division: 'A', is_active: true });
+
   const { data, isLoading } = useQuery<{ items: AdminStudentRow[]; total: number }>({
-    queryKey: ['admin-students', search, branch, minCgpa, risk],
+    queryKey: ['admin-students', search, batchDiv, claimedFilter, minComp],
     queryFn: () =>
       apiFetch(
-        `/admin/students?q=${encodeURIComponent(search)}&branch=${branch}&min_cgpa=${minCgpa || 0}&risk=${risk}&page_size=200`
+        `/admin/students?q=${encodeURIComponent(search)}&batch=${batchDiv}&claimed=${claimedFilter}&min_completeness=${minComp || 0}&page_size=350`
       ),
   });
 
@@ -64,99 +68,141 @@ export const AdminStudentsPage: React.FC = () => {
     enabled: Boolean(viewId),
   });
 
-  const importMut = useMutation({
-    mutationFn: async () => {
-      if (!csvFile) throw new Error('Choose a CSV file first');
-      const fd = new FormData();
-      fd.append('file', csvFile);
-      const token = localStorage.getItem('placeiq_access_token');
-      const res = await fetch(`${getApiBase()}/admin/students/import-csv`, {
+  const createMut = useMutation({
+    mutationFn: () =>
+      apiFetch('/admin/students', {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: fd,
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ message: 'CSV import failed' }));
-        throw new Error(err.message || 'CSV import failed');
-      }
-      return res.json() as Promise<CsvImportResponse>;
-    },
-    onSuccess: (res) => {
-      setCsvReport(res);
+        body: JSON.stringify({
+          roll_no: newForm.roll_no,
+          display_name: newForm.display_name,
+          batch_division: newForm.batch_division,
+          email: newForm.email.trim() || null,
+          phone: newForm.phone,
+        }),
+      }),
+    onSuccess: () => {
+      setAddOpen(false);
+      setNewForm({ roll_no: '', display_name: '', batch_division: 'A', email: '', phone: '' });
       qc.invalidateQueries({ queryKey: ['admin-students'] });
-      qc.invalidateQueries({ queryKey: ['admin-analytics'] });
-      showToast(`Imported ${res.imported_count} students (${res.error_count} errors).`, res.error_count > 0 ? 'warning' : 'success');
+      qc.invalidateQueries({ queryKey: ['admin-batches'] });
+      showToast('Student added to roster!', 'success');
     },
     onError: (err: Error) => showToast(err.message, 'error'),
   });
 
+  const editMut = useMutation({
+    mutationFn: () =>
+      apiFetch(`/admin/students/${editTarget!.user_id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(editForm),
+      }),
+    onSuccess: () => {
+      setEditTarget(null);
+      qc.invalidateQueries({ queryKey: ['admin-students'] });
+      qc.invalidateQueries({ queryKey: ['admin-batches'] });
+      showToast('Student record updated (audit logged).', 'success');
+    },
+    onError: (err: Error) => showToast(err.message, 'error'),
+  });
+
+  const exportCsv = async () => {
+    try {
+      const token = localStorage.getItem('placeiq_access_token');
+      const res = await fetch(`${getApiBase()}/admin/students/export-csv?batch=${batchDiv}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'placeiq_students_export.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported student CSV!', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Export failed', 'error');
+    }
+  };
+
   const columns: Column<AdminStudentRow>[] = [
     {
-      key: 'name',
-      header: 'Student',
+      key: 'roll',
+      header: 'Roll',
       sortable: true,
-      sortValue: (r) => r.name,
+      sortValue: (r) => Number(r.roll_no) || r.roll_no,
+      render: (r) => <span className="font-display font-extrabold">{r.roll_no}</span>,
+    },
+    {
+      key: 'name',
+      header: 'Display Name',
+      sortable: true,
+      sortValue: (r) => r.display_name,
       render: (r) => (
         <div>
-          <div className="font-display font-bold">{r.name}</div>
-          <div className="text-xs text-muted">
-            {r.roll_no} · {r.email}
-          </div>
+          <div className="font-display font-bold">{r.display_name}</div>
+          <div className="text-xs text-muted">{r.email || 'No email yet'}</div>
         </div>
       ),
     },
     {
-      key: 'branch',
-      header: 'Branch',
+      key: 'batch',
+      header: 'Batch',
       sortable: true,
-      sortValue: (r) => r.branch,
-      render: (r) => <Badge variant="neutral">{r.branch}</Badge>,
-    },
-    {
-      key: 'cgpa',
-      header: 'CGPA',
-      sortable: true,
-      sortValue: (r) => r.cgpa,
-      render: (r) => <span className="font-bold">{r.cgpa.toFixed(2)}</span>,
-    },
-    {
-      key: 'backlogs',
-      header: 'Backlogs',
-      sortable: true,
-      sortValue: (r) => r.backlogs,
-      render: (r) => <span>{r.backlogs}</span>,
-    },
-    {
-      key: 'risk',
-      header: 'ML Prediction',
-      sortable: true,
-      sortValue: (r) => r.probability,
+      sortValue: (r) => r.batch_division,
       render: (r) => (
-        <div className="flex items-center gap-2">
-          <span className="font-bold">{r.probability}%</span>
-          <Badge
-            variant={
-              r.risk_level === 'Low' ? 'success' : r.risk_level === 'Medium' ? 'warning' : 'danger'
-            }
-          >
-            {r.risk_level}
-          </Badge>
-        </div>
+        <Badge variant="highlight">
+          {r.program} {r.year} · {r.batch_division}
+        </Badge>
       ),
     },
     {
-      key: 'status',
-      header: 'Status',
-      render: (r) =>
-        r.placed ? <Badge variant="success">Placed</Badge> : <Badge variant="neutral">Seeking</Badge>,
+      key: 'claimed',
+      header: 'Claimed',
+      render: (r) => (
+        <Badge variant={r.profile_claimed ? 'success' : 'warning'}>
+          {r.profile_claimed ? 'Activated' : 'Unclaimed'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'comp',
+      header: 'Profile %',
+      sortable: true,
+      sortValue: (r) => r.completeness_pct,
+      render: (r) => <span className="font-bold">{r.completeness_pct}%</span>,
+    },
+    {
+      key: 'active',
+      header: 'Account',
+      render: (r) => (
+        <Badge variant={r.is_active ? 'neutral' : 'danger'}>{r.is_active ? 'Active' : 'Inactive'}</Badge>
+      ),
     },
     {
       key: 'actions',
-      header: 'Profile',
+      header: 'Actions',
       render: (r) => (
-        <Button size="sm" variant="secondary" onClick={() => setViewId(r.user_id)} icon={<Eye className="w-3.5 h-3.5" />}>
-          View
-        </Button>
+        <div className="flex gap-1.5">
+          <Button size="sm" variant="secondary" onClick={() => setViewId(r.user_id)} icon={<Eye className="w-3.5 h-3.5" />}>
+            View
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setEditTarget(r);
+              setEditForm({
+                display_name: r.display_name,
+                batch_division: r.batch_division,
+                is_active: r.is_active,
+              });
+            }}
+            icon={<Edit3 className="w-3.5 h-3.5" />}
+          >
+            Edit
+          </Button>
+        </div>
       ),
     },
   ];
@@ -165,96 +211,47 @@ export const AdminStudentsPage: React.FC = () => {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-display font-extrabold">Student Directory & CSV Bulk Import</h1>
+          <h1 className="text-3xl font-display font-extrabold">Student Directory &amp; Management</h1>
           <p className="text-sm text-muted mt-1">
-            Search, filter, inspect portfolios, and bulk onboard cohorts via validated CSV upload.
+            Search by roll number or display name, filter by Batch A–E or activation status, edit or export CSV.
           </p>
         </div>
-        <Badge variant="highlight">{data?.total || 0} Students</Badge>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" onClick={exportCsv} icon={<Download className="w-4 h-4" />}>
+            Export CSV
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => setAddOpen(true)} icon={<Plus className="w-4 h-4" />}>
+            Add Student
+          </Button>
+        </div>
       </div>
 
-      {/* CSV Bulk Import */}
-      <Card warm className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-display font-extrabold flex items-center gap-2">
-            <FileSpreadsheet className="w-5 h-5 text-accent" /> Bulk CSV Import
-          </h2>
-          <span className="text-xs font-mono bg-surface px-2.5 py-1 rounded-lg nb-border">
-            Required headers: name,email,roll_no,branch,batch,cgpa
-          </span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-          <div className="md:col-span-8">
-            <FileUpload
-              accept=".csv"
-              label="Upload Student Roster (.csv)"
-              helperText="Validates email format, CGPA (0–10), and duplicate roll numbers row-by-row."
-              onFileSelect={(f) => setCsvFile(f)}
-            />
-          </div>
-          <div className="md:col-span-4 flex flex-col gap-2">
-            <Button
-              variant="primary"
-              disabled={!csvFile}
-              loading={importMut.isPending}
-              onClick={() => importMut.mutate()}
-              icon={<Upload className="w-4 h-4" />}
-            >
-              Run CSV Import
-            </Button>
-          </div>
-        </div>
-
-        {csvReport && (
-          <div className="p-4 rounded-card bg-surface nb-border flex flex-col gap-2">
-            <div className="flex flex-wrap gap-2">
-              <Badge variant="success">Imported: {csvReport.imported_count}</Badge>
-              <Badge variant={csvReport.error_count > 0 ? 'danger' : 'neutral'}>
-                Errors: {csvReport.error_count}
-              </Badge>
-            </div>
-            {csvReport.errors.length > 0 && (
-              <ul className="text-xs text-danger font-semibold list-disc pl-5 mt-1">
-                {csvReport.errors.map((e, i) => (
-                  <li key={i}>
-                    Row {e.row} ({e.email || 'no email'}): {e.reason}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-      </Card>
-
-      {/* Filters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <SearchBar value={search} onChange={setSearch} placeholder="Search name, roll, email..." />
+        <SearchBar value={search} onChange={setSearch} placeholder="Search roll no or name..." />
         <Select
-          value={branch}
-          onChange={(e) => setBranch(e.target.value)}
+          value={batchDiv}
+          onChange={(e) => setBatchDiv(e.target.value)}
           options={[
-            { value: '', label: 'All Branches' },
-            ...['CSE', 'IT', 'ECE', 'EEE', 'ME', 'CE'].map((b) => ({ value: b, label: b })),
+            { value: '', label: 'All Batches (A–E)' },
+            ...['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` })),
           ]}
         />
-        <Input
-          type="number"
-          step="0.5"
-          min="0"
-          max="10"
-          value={minCgpa}
-          onChange={(e) => setMinCgpa(e.target.value)}
-          placeholder="Min CGPA"
-          aria-label="Minimum CGPA"
+        <Select
+          value={claimedFilter}
+          onChange={(e) => setClaimedFilter(e.target.value)}
+          options={[
+            { value: '', label: 'All Activation States' },
+            { value: 'claimed', label: 'Activated / Claimed' },
+            { value: 'unclaimed', label: 'Unclaimed Only' },
+          ]}
         />
         <Select
-          value={risk}
-          onChange={(e) => setRisk(e.target.value)}
+          value={minComp}
+          onChange={(e) => setMinComp(e.target.value)}
           options={[
-            { value: '', label: 'All Risk Tiers' },
-            { value: 'Low', label: 'Low Risk' },
-            { value: 'Medium', label: 'Medium Risk' },
-            { value: 'High', label: 'High Risk' },
+            { value: '0', label: 'Any Profile Completeness' },
+            { value: '50', label: 'Completeness >= 50%' },
+            { value: '80', label: 'Completeness >= 80%' },
           ]}
         />
       </div>
@@ -262,12 +259,7 @@ export const AdminStudentsPage: React.FC = () => {
       {isLoading ? (
         <Skeleton className="h-96 w-full" />
       ) : (
-        <Table
-          data={data?.items || []}
-          columns={columns}
-          keyExtractor={(r) => r.user_id}
-          pageSize={12}
-        />
+        <Table data={data?.items || []} columns={columns} keyExtractor={(r) => r.user_id} pageSize={15} />
       )}
 
       <Drawer open={Boolean(viewId)} onClose={() => setViewId(null)} title="Student Portfolio">
@@ -276,49 +268,83 @@ export const AdminStudentsPage: React.FC = () => {
         ) : (
           <div className="flex flex-col gap-4 text-sm">
             <div>
-              <h3 className="text-xl font-display font-extrabold">{detail.name}</h3>
-              <p className="text-xs text-muted">
-                {detail.roll_no} · {detail.branch} · Batch {detail.batch}
-              </p>
+              <Badge variant="highlight">
+                {detail.program} {detail.year} - Batch {detail.batch_division} - Roll {detail.roll_no}
+              </Badge>
+              <h3 className="text-xl font-display font-extrabold mt-2">{detail.display_name}</h3>
             </div>
             <div className="grid grid-cols-2 gap-2 p-3 rounded-card bg-surface-warm nb-border text-xs">
-              <div>
-                <strong>CGPA:</strong> {detail.cgpa}
-              </div>
-              <div>
-                <strong>Backlogs:</strong> {detail.backlogs}
-              </div>
-              <div>
-                <strong>10th / 12th:</strong> {detail.tenth_pct}% / {detail.twelfth_pct}%
-              </div>
-              <div>
-                <strong>Target:</strong> {detail.target_role}
-              </div>
+              <div><strong>CGPA:</strong> {detail.cgpa}</div>
+              <div><strong>Backlogs:</strong> {detail.backlogs}</div>
+              <div><strong>10th / 12th:</strong> {detail.tenth_pct}% / {detail.twelfth_pct}%</div>
+              <div><strong>Completeness:</strong> {detail.completeness.percentage}%</div>
             </div>
             <div>
-              <strong className="text-xs uppercase font-display">Skills</strong>
+              <strong className="text-xs uppercase font-display">Skills ({detail.skills.length})</strong>
               <div className="flex flex-wrap gap-1.5 mt-1.5">
                 {detail.skills.map((s) => (
-                  <Badge key={s.skill_id} variant="neutral">
-                    {s.skill_name} (L{s.level})
-                  </Badge>
+                  <Badge key={s.skill_id} variant="neutral">{s.skill_name} (L{s.level})</Badge>
                 ))}
               </div>
-            </div>
-            <div>
-              <strong className="text-xs uppercase font-display">Projects ({detail.projects.length})</strong>
-              <ul className="mt-1 flex flex-col gap-2">
-                {detail.projects.map((p) => (
-                  <li key={p.id} className="p-2.5 rounded-lg bg-surface-warm nb-border text-xs">
-                    <div className="font-bold">{p.title}</div>
-                    <div className="text-muted">{p.description}</div>
-                  </li>
-                ))}
-              </ul>
             </div>
           </div>
         )}
       </Drawer>
+
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Student to Roster">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            createMut.mutate();
+          }}
+          className="flex flex-col gap-3"
+        >
+          <Input label="Roll Number" value={newForm.roll_no} onChange={(e) => setNewForm({ ...newForm, roll_no: e.target.value })} required />
+          <Input label="Display Name (First + Surname)" value={newForm.display_name} onChange={(e) => setNewForm({ ...newForm, display_name: e.target.value })} required />
+          <Select
+            label="Batch Division"
+            value={newForm.batch_division}
+            onChange={(e) => setNewForm({ ...newForm, batch_division: e.target.value })}
+            options={['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` }))}
+          />
+          <Input label="Email (Optional)" type="email" value={newForm.email} onChange={(e) => setNewForm({ ...newForm, email: e.target.value })} />
+          <Input label="Phone (Optional)" value={newForm.phone} onChange={(e) => setNewForm({ ...newForm, phone: e.target.value })} />
+          <Button type="submit" loading={createMut.isPending}>Add Student</Button>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(editTarget)} onClose={() => setEditTarget(null)} title={`Edit Roll ${editTarget?.roll_no || ''}`}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            editMut.mutate();
+          }}
+          className="flex flex-col gap-3"
+        >
+          <Input
+            label="Display Name"
+            value={editForm.display_name}
+            onChange={(e) => setEditForm({ ...editForm, display_name: e.target.value })}
+            required
+          />
+          <Select
+            label="Move to Batch Division"
+            value={editForm.batch_division}
+            onChange={(e) => setEditForm({ ...editForm, batch_division: e.target.value })}
+            options={['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` }))}
+          />
+          <Select
+            label="Account Status"
+            value={String(editForm.is_active)}
+            onChange={(e) => setEditForm({ ...editForm, is_active: e.target.value === 'true' })}
+            options={[
+              { value: 'true', label: 'Active' },
+              { value: 'false', label: 'Deactivated' },
+            ]}
+          />
+          <Button type="submit" loading={editMut.isPending}>Save Changes (Audit Logged)</Button>
+        </form>
+      </Modal>
     </div>
   );
 };

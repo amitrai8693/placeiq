@@ -1,20 +1,22 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { getApiBase } from '../lib/api';
 
 export type UserRole = 'student' | 'admin' | 'recruiter';
 
 export interface AuthUser {
   id: number;
   name: string;
-  email: string;
+  email: string | null;
   role: UserRole;
   is_active: boolean;
+  is_email_verified?: boolean;
 }
 
 interface AuthContextValue {
   user: AuthUser | null;
   accessToken: string | null;
   loading: boolean;
-  setSession: (user: AuthUser, accessToken: string, refreshToken: string) => void;
+  setSession: (user: AuthUser, accessToken: string, refreshToken?: string) => void;
   clearSession: () => void;
   updateUser: (user: AuthUser) => void;
 }
@@ -30,6 +32,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const savedUser = localStorage.getItem('placeiq_user');
       const savedToken = localStorage.getItem('placeiq_access_token');
+      // Ensure any legacy refresh token in localStorage is removed; refresh lives in httpOnly cookie
+      localStorage.removeItem('placeiq_refresh_token');
       if (savedUser && savedToken) {
         setUser(JSON.parse(savedUser));
         setAccessToken(savedToken);
@@ -41,12 +45,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  const setSession = (u: AuthUser, token: string, refresh: string) => {
+  const setSession = (u: AuthUser, token: string) => {
     setUser(u);
     setAccessToken(token);
     localStorage.setItem('placeiq_user', JSON.stringify(u));
     localStorage.setItem('placeiq_access_token', token);
-    localStorage.setItem('placeiq_refresh_token', refresh);
+    localStorage.removeItem('placeiq_refresh_token');
   };
 
   const clearSession = () => {
@@ -55,6 +59,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('placeiq_user');
     localStorage.removeItem('placeiq_access_token');
     localStorage.removeItem('placeiq_refresh_token');
+    fetch(`${getApiBase()}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    }).catch(() => {});
   };
 
   const updateUser = (u: AuthUser) => {

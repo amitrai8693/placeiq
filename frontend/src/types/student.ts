@@ -42,10 +42,17 @@ export interface CertificationItem {
 export interface StudentProfile {
   user_id: number;
   name: string;
-  email: string;
+  display_name: string;
+  email: string | null;
   roll_no: string;
+  program: string;
+  year: string;
+  batch_division: 'A' | 'B' | 'C' | 'D' | 'E' | string;
+  academic_year: string;
+  semester: number;
+  profile_claimed: boolean;
   branch: string;
-  batch: number;
+  passout_year: number;
   cgpa: number;
   backlogs: number;
   tenth_pct: number;
@@ -58,6 +65,8 @@ export interface StudentProfile {
   completeness: {
     percentage: number;
     missing: string[];
+    ml_unlocked: boolean;
+    ml_missing: string[];
   };
   skills: StudentSkillItem[];
   projects: ProjectItem[];

@@ -5,8 +5,9 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.errors import AppError
-from app.models.student import Student
+from app.models.student import Certification, Internship, Project, Student, StudentSkill
 from app.models.user import User
+from app.routers.students import compute_completeness
 from app.services.ml_service import (
     extract_student_features,
     get_model_metadata,
@@ -41,7 +42,31 @@ def get_my_prediction(
     student = db.query(Student).filter(Student.user_id == current_user.id).first()
     if not student:
         raise AppError(404, "STUDENT_NOT_FOUND", "Student profile not found")
+
+    skills_cnt = db.query(StudentSkill).filter(StudentSkill.student_id == student.user_id).count()
+    proj_cnt = db.query(Project).filter(Project.student_id == student.user_id).count()
+    intern_cnt = db.query(Internship).filter(Internship.student_id == student.user_id).count()
+    cert_cnt = db.query(Certification).filter(Certification.student_id == student.user_id).count()
+    comp = compute_completeness(student, skills_cnt, proj_cnt, intern_cnt, cert_cnt, bool(current_user.email))
+
+    if not comp.ml_unlocked:
+        return {
+            "locked": True,
+            "ml_missing": comp.ml_missing,
+            "completeness_pct": comp.percentage,
+            "probability": None,
+            "risk_level": "Locked",
+            "predicted_package_band": "Locked",
+            "factors": [],
+            "model_version": get_model_metadata().get("model_version", "v1"),
+            "winning_model": get_model_metadata().get("winning_model", "LogisticRegression"),
+            "features": extract_student_features(db, student),
+            "metadata": get_model_metadata(),
+        }
+
     res = predict_and_store_for_student(db, student)
+    res["locked"] = False
+    res["ml_missing"] = []
     res["metadata"] = get_model_metadata()
     return res
 

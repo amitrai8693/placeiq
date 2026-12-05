@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Bar,
@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { AlertTriangle, Award, Briefcase, RefreshCw, TrendingUp, Users } from 'lucide-react';
-import { Badge, Button, Card, Skeleton, StatCard } from '../../components/ui';
+import { Badge, Button, Card, Select, Skeleton, StatCard } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
 
 interface AdminAnalytics {
@@ -33,9 +33,11 @@ interface AdminAnalytics {
 }
 
 export const AdminDashboardPage: React.FC = () => {
+  const [batchFilter, setBatchFilter] = useState('');
   const { data, isLoading, refetch, isFetching } = useQuery<AdminAnalytics>({
-    queryKey: ['admin-analytics'],
-    queryFn: () => apiFetch<AdminAnalytics>('/admin/analytics'),
+    queryKey: ['admin-analytics', batchFilter],
+    queryFn: () =>
+      apiFetch<AdminAnalytics>(batchFilter ? `/admin/analytics?batch=${batchFilter}` : '/admin/analytics'),
   });
 
   if (isLoading || !data) {
@@ -56,15 +58,28 @@ export const AdminDashboardPage: React.FC = () => {
             Live campus-wide cohort performance, company hiring, and conversion funnel (5-min cached).
           </p>
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={isFetching}
-          onClick={() => refetch()}
-          icon={<RefreshCw className="w-4 h-4" />}
-        >
-          Refresh Metrics
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="w-40">
+            <Select
+              aria-label="Filter by batch"
+              value={batchFilter}
+              onChange={(e) => setBatchFilter(e.target.value)}
+              options={[
+                { value: '', label: 'All Batches' },
+                ...['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` })),
+              ]}
+            />
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={isFetching}
+            onClick={() => refetch()}
+            icon={<RefreshCw className="w-4 h-4" />}
+          >
+            Refresh Metrics
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

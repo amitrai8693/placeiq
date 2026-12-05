@@ -2,20 +2,12 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { GraduationCap, UserPlus } from 'lucide-react';
 import { Button, Card, Input, Select } from '../components/ui';
-import { useAuth, UserRole } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { apiFetch } from '../lib/api';
 
 interface RegisterResponse {
-  access_token: string;
-  refresh_token: string;
-  user: {
-    id: number;
-    name: string;
-    email: string;
-    role: UserRole;
-    is_active: boolean;
-  };
+  message: string;
+  email: string;
 }
 
 export const RegisterPage: React.FC = () => {
@@ -23,12 +15,12 @@ export const RegisterPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rollNo, setRollNo] = useState('');
-  const [branch, setBranch] = useState('CSE');
-  const [batch, setBatch] = useState('2026');
+  const [branch, setBranch] = useState('MCA');
+  const [batchDivision, setBatchDivision] = useState('A');
+  const [passoutYear, setPassoutYear] = useState('2028');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const { setSession } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -37,21 +29,21 @@ export const RegisterPage: React.FC = () => {
     setErrorMsg(null);
     setLoading(true);
     try {
-      const data = await apiFetch<RegisterResponse>('/auth/register', {
+      await apiFetch<RegisterResponse>('/auth/register', {
         method: 'POST',
         body: JSON.stringify({
-          name,
-          email,
+          name: name.trim(),
+          email: email.trim(),
           password,
           role: 'student',
-          roll_no: rollNo,
+          roll_no: rollNo.trim() || undefined,
           branch,
-          batch: Number(batch),
+          batch_division: batchDivision,
+          passout_year: Number(passoutYear),
         }),
       });
-      setSession(data.user, data.access_token, data.refresh_token);
-      showToast('Account created! Complete your profile to unlock AI predictions.', 'success');
-      navigate('/student/profile');
+      showToast('Account created! Sign in to verify your email with a 6-digit login code.', 'success');
+      navigate('/login');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Registration failed';
       setErrorMsg(msg);
@@ -74,13 +66,14 @@ export const RegisterPage: React.FC = () => {
         <Card>
           <h1 className="text-2xl font-display font-extrabold mb-1">Student Registration</h1>
           <p className="text-sm text-muted mb-5">
-            Create your PlaceIQ account to build your ATS resume, simulate placements, and apply to campus drives.
+            Create your PlaceIQ account instantly, then sign in with your 2-step email verification code.
           </p>
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             {errorMsg && (
               <div
                 role="alert"
+                aria-live="assertive"
                 className="p-3 rounded-[12px] bg-[#FEE2E2] text-[#7F1D1D] nb-border text-xs font-bold"
               >
                 {errorMsg}
@@ -95,11 +88,10 @@ export const RegisterPage: React.FC = () => {
                 required
               />
               <Input
-                label="Roll Number"
+                label="Roll Number (Optional)"
                 value={rollNo}
                 onChange={(e) => setRollNo(e.target.value)}
                 placeholder="CS2026001"
-                required
               />
             </div>
 
@@ -112,27 +104,31 @@ export const RegisterPage: React.FC = () => {
               required
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Select
-                label="Branch"
+                label="Program / Branch"
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
                 options={[
-                  { value: 'CSE', label: 'Computer Science (CSE)' },
-                  { value: 'IT', label: 'Information Tech (IT)' },
-                  { value: 'ECE', label: 'Electronics (ECE)' },
-                  { value: 'EEE', label: 'Electrical (EEE)' },
-                  { value: 'ME', label: 'Mechanical (ME)' },
-                  { value: 'CE', label: 'Civil (CE)' },
+                  { value: 'MCA', label: 'MCA' },
+                  { value: 'CSE', label: 'CSE' },
+                  { value: 'IT', label: 'IT' },
+                  { value: 'ECE', label: 'ECE' },
                 ]}
               />
+              <Select
+                label="Batch Division"
+                value={batchDivision}
+                onChange={(e) => setBatchDivision(e.target.value)}
+                options={['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` }))}
+              />
               <Input
-                label="Graduation Batch"
+                label="Passout Year"
                 type="number"
-                value={batch}
-                onChange={(e) => setBatch(e.target.value)}
+                value={passoutYear}
+                onChange={(e) => setPassoutYear(e.target.value)}
                 min={2024}
-                max={2030}
+                max={2032}
                 required
               />
             </div>
@@ -142,8 +138,8 @@ export const RegisterPage: React.FC = () => {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              helperText="Minimum 6 characters"
-              minLength={6}
+              helperText="Minimum 8 characters with uppercase, lowercase, and a number"
+              minLength={8}
               required
             />
 
@@ -151,11 +147,19 @@ export const RegisterPage: React.FC = () => {
               Create Student Account
             </Button>
 
-            <div className="text-center text-xs text-muted">
-              Already registered?{' '}
-              <Link to="/login" className="font-display font-bold text-accent hover:underline">
-                Sign in here
-              </Link>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span>
+                Already registered?{' '}
+                <Link to="/login" className="font-display font-bold text-accent hover:underline">
+                  Sign in here
+                </Link>
+              </span>
+              <span>
+                MCA FY roster?{' '}
+                <Link to="/activate" className="font-display font-bold text-ink hover:underline">
+                  Activate Roll No
+                </Link>
+              </span>
             </div>
           </form>
         </Card>

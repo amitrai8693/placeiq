@@ -6,11 +6,15 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Databases & Uploads & Secrets
+# Databases, Secrets & Sensitive Data
 *.db
 *.sqlite3
 .env
 backend/uploads/
+/data/*.csv
+!/data/sample_roster.csv
+*.xlsx
+*.pdf
 
 # Node & Frontend Build
 frontend/node_modules/

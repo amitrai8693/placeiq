@@ -1,8 +1,8 @@
-"""initial_schema
+"""mca_fy_roster_schema
 
-Revision ID: 060e3107a333
+Revision ID: 76e1b9184282
 Revises: 
-Create Date: 2026-12-03 23:34:01.981847
+Create Date: 2026-12-05 11:16:57.522607
 
 """
 from typing import Sequence, Union
@@ -13,7 +13,7 @@ from sqlalchemy import Text
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = '060e3107a333'
+revision: str = '76e1b9184282'
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -36,6 +36,20 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_alumni_stories_batch'), ['batch'], unique=False)
         batch_op.create_index(batch_op.f('ix_alumni_stories_company'), ['company'], unique=False)
         batch_op.create_index(batch_op.f('ix_alumni_stories_id'), ['id'], unique=False)
+
+    op.create_table('batches',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('program', sa.String(length=32), nullable=False),
+    sa.Column('year', sa.String(length=16), nullable=False),
+    sa.Column('division', sa.String(length=4), nullable=False),
+    sa.Column('student_count', sa.Integer(), nullable=False),
+    sa.CheckConstraint("division IN ('A', 'B', 'C', 'D', 'E')", name='ck_batches_division'),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('program', 'year', 'division', name='uq_batch_program_year_div')
+    )
+    with op.batch_alter_table('batches', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_batches_division'), ['division'], unique=False)
+        batch_op.create_index(batch_op.f('ix_batches_id'), ['id'], unique=False)
 
     op.create_table('companies',
     sa.Column('id', sa.Integer(), nullable=False),
@@ -125,7 +139,7 @@ def upgrade() -> None:
     op.create_table('users',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('name', sa.String(length=150), nullable=False),
-    sa.Column('email', sa.String(length=255), nullable=False),
+    sa.Column('email', sa.String(length=255), nullable=True),
     sa.Column('password_hash', sa.String(length=255), nullable=False),
     sa.Column('role', sa.String(length=32), nullable=False),
     sa.Column('is_active', sa.Boolean(), nullable=False),
@@ -168,6 +182,24 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_audit_logs_actor_user_id'), ['actor_user_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_audit_logs_created_at'), ['created_at'], unique=False)
         batch_op.create_index(batch_op.f('ix_audit_logs_id'), ['id'], unique=False)
+
+    op.create_table('import_history',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('imported_by', sa.Integer(), nullable=True),
+    sa.Column('filename', sa.String(length=255), nullable=False),
+    sa.Column('total_rows', sa.Integer(), nullable=False),
+    sa.Column('inserted_count', sa.Integer(), nullable=False),
+    sa.Column('updated_count', sa.Integer(), nullable=False),
+    sa.Column('error_count', sa.Integer(), nullable=False),
+    sa.Column('batch_counts', sa.JSON().with_variant(postgresql.JSONB(astext_type=Text()), 'postgresql'), nullable=False),
+    sa.Column('status', sa.String(length=32), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.ForeignKeyConstraint(['imported_by'], ['users.id'], ondelete='SET NULL'),
+    sa.PrimaryKeyConstraint('id')
+    )
+    with op.batch_alter_table('import_history', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_import_history_created_at'), ['created_at'], unique=False)
+        batch_op.create_index(batch_op.f('ix_import_history_id'), ['id'], unique=False)
 
     op.create_table('jobs',
     sa.Column('id', sa.Integer(), nullable=False),
@@ -238,8 +270,17 @@ def upgrade() -> None:
     op.create_table('students',
     sa.Column('user_id', sa.Integer(), nullable=False),
     sa.Column('roll_no', sa.String(length=64), nullable=False),
+    sa.Column('display_name', sa.String(length=150), nullable=False),
+    sa.Column('program', sa.String(length=32), nullable=False),
+    sa.Column('year', sa.String(length=16), nullable=False),
+    sa.Column('batch_division', sa.String(length=4), nullable=False),
+    sa.Column('academic_year', sa.String(length=16), nullable=False),
+    sa.Column('semester', sa.Integer(), nullable=False),
+    sa.Column('profile_claimed', sa.Boolean(), nullable=False),
+    sa.Column('name_hash', sa.String(length=128), nullable=False),
+    sa.Column('is_active', sa.Boolean(), nullable=False),
     sa.Column('branch', sa.String(length=32), nullable=False),
-    sa.Column('batch', sa.Integer(), nullable=False),
+    sa.Column('passout_year', sa.Integer(), nullable=False),
     sa.Column('cgpa', sa.Float(), nullable=False),
     sa.Column('backlogs', sa.Integer(), nullable=False),
     sa.Column('tenth_pct', sa.Float(), nullable=False),
@@ -249,16 +290,37 @@ def upgrade() -> None:
     sa.Column('linkedin_url', sa.String(length=255), nullable=False),
     sa.Column('target_role', sa.String(length=120), nullable=False),
     sa.Column('about', sa.Text(), nullable=False),
+    sa.CheckConstraint("batch_division IN ('A', 'B', 'C', 'D', 'E')", name='ck_students_batch_division'),
     sa.CheckConstraint('backlogs >= 0', name='ck_students_backlogs'),
     sa.CheckConstraint('cgpa >= 0.0 AND cgpa <= 10.0', name='ck_students_cgpa'),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('user_id')
     )
     with op.batch_alter_table('students', schema=None) as batch_op:
-        batch_op.create_index(batch_op.f('ix_students_batch'), ['batch'], unique=False)
+        batch_op.create_index(batch_op.f('ix_students_batch_division'), ['batch_division'], unique=False)
         batch_op.create_index(batch_op.f('ix_students_branch'), ['branch'], unique=False)
         batch_op.create_index(batch_op.f('ix_students_cgpa'), ['cgpa'], unique=False)
+        batch_op.create_index(batch_op.f('ix_students_passout_year'), ['passout_year'], unique=False)
+        batch_op.create_index(batch_op.f('ix_students_profile_claimed'), ['profile_claimed'], unique=False)
+        batch_op.create_index(batch_op.f('ix_students_program'), ['program'], unique=False)
         batch_op.create_index(batch_op.f('ix_students_roll_no'), ['roll_no'], unique=True)
+
+    op.create_table('activation_challenges',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('student_id', sa.Integer(), nullable=False),
+    sa.Column('method', sa.String(length=32), nullable=False),
+    sa.Column('target_masked', sa.String(length=128), nullable=False),
+    sa.Column('otp_hash', sa.String(length=128), nullable=False),
+    sa.Column('attempts', sa.Integer(), nullable=False),
+    sa.Column('verified', sa.Boolean(), nullable=False),
+    sa.Column('expires_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.ForeignKeyConstraint(['student_id'], ['students.user_id'], ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id')
+    )
+    with op.batch_alter_table('activation_challenges', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_activation_challenges_id'), ['id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_activation_challenges_student_id'), ['student_id'], unique=False)
 
     op.create_table('applications',
     sa.Column('id', sa.Integer(), nullable=False),
@@ -451,11 +513,36 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_student_skills_skill_id'), ['skill_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_student_skills_student_id'), ['student_id'], unique=False)
 
+    op.create_table('tpo_approval_requests',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('student_id', sa.Integer(), nullable=False),
+    sa.Column('requested_email', sa.String(length=255), nullable=False),
+    sa.Column('requested_phone', sa.String(length=32), nullable=False),
+    sa.Column('status', sa.String(length=32), nullable=False),
+    sa.Column('approval_token_hash', sa.String(length=128), nullable=False),
+    sa.Column('decided_by', sa.Integer(), nullable=True),
+    sa.Column('decided_at', sa.DateTime(timezone=True), nullable=True),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.ForeignKeyConstraint(['decided_by'], ['users.id'], ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['student_id'], ['students.user_id'], ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id')
+    )
+    with op.batch_alter_table('tpo_approval_requests', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_tpo_approval_requests_id'), ['id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_tpo_approval_requests_status'), ['status'], unique=False)
+        batch_op.create_index(batch_op.f('ix_tpo_approval_requests_student_id'), ['student_id'], unique=False)
+
     # ### end Alembic commands ###
 
 
 def downgrade() -> None:
     # ### commands auto generated by Alembic - please adjust! ###
+    with op.batch_alter_table('tpo_approval_requests', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_tpo_approval_requests_student_id'))
+        batch_op.drop_index(batch_op.f('ix_tpo_approval_requests_status'))
+        batch_op.drop_index(batch_op.f('ix_tpo_approval_requests_id'))
+
+    op.drop_table('tpo_approval_requests')
     with op.batch_alter_table('student_skills', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_student_skills_student_id'))
         batch_op.drop_index(batch_op.f('ix_student_skills_skill_id'))
@@ -527,11 +614,19 @@ def downgrade() -> None:
         batch_op.drop_index(batch_op.f('ix_applications_id'))
 
     op.drop_table('applications')
+    with op.batch_alter_table('activation_challenges', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_activation_challenges_student_id'))
+        batch_op.drop_index(batch_op.f('ix_activation_challenges_id'))
+
+    op.drop_table('activation_challenges')
     with op.batch_alter_table('students', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_students_roll_no'))
+        batch_op.drop_index(batch_op.f('ix_students_program'))
+        batch_op.drop_index(batch_op.f('ix_students_profile_claimed'))
+        batch_op.drop_index(batch_op.f('ix_students_passout_year'))
         batch_op.drop_index(batch_op.f('ix_students_cgpa'))
         batch_op.drop_index(batch_op.f('ix_students_branch'))
-        batch_op.drop_index(batch_op.f('ix_students_batch'))
+        batch_op.drop_index(batch_op.f('ix_students_batch_division'))
 
     op.drop_table('students')
     with op.batch_alter_table('recruiters', schema=None) as batch_op:
@@ -558,6 +653,11 @@ def downgrade() -> None:
         batch_op.drop_index(batch_op.f('ix_jobs_company_id'))
 
     op.drop_table('jobs')
+    with op.batch_alter_table('import_history', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_import_history_id'))
+        batch_op.drop_index(batch_op.f('ix_import_history_created_at'))
+
+    op.drop_table('import_history')
     with op.batch_alter_table('audit_logs', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_audit_logs_id'))
         batch_op.drop_index(batch_op.f('ix_audit_logs_created_at'))
@@ -608,6 +708,11 @@ def downgrade() -> None:
         batch_op.drop_index(batch_op.f('ix_companies_id'))
 
     op.drop_table('companies')
+    with op.batch_alter_table('batches', schema=None) as batch_op:
+        batch_op.drop_index(batch_op.f('ix_batches_id'))
+        batch_op.drop_index(batch_op.f('ix_batches_division'))
+
+    op.drop_table('batches')
     with op.batch_alter_table('alumni_stories', schema=None) as batch_op:
         batch_op.drop_index(batch_op.f('ix_alumni_stories_id'))
         batch_op.drop_index(batch_op.f('ix_alumni_stories_company'))

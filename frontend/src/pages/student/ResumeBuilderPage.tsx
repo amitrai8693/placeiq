@@ -48,7 +48,7 @@ export const ResumeBuilderPage: React.FC = () => {
           target_role: targetRole,
           summary,
           branch: profile.branch,
-          batch: profile.batch,
+          passout_year: profile.passout_year,
           cgpa: profile.cgpa,
           tenth_pct: profile.tenth_pct,
           twelfth_pct: profile.twelfth_pct,
@@ -166,7 +166,7 @@ export const ResumeBuilderPage: React.FC = () => {
               Education
             </h3>
             <p className="text-sm font-semibold">
-              B.Tech in {profile.branch} (Batch {profile.batch}) — CGPA: {profile.cgpa.toFixed(2)}/10.0
+              {profile.program} ({profile.branch}) · Passout {profile.passout_year} — CGPA: {profile.cgpa.toFixed(2)}/10.0
             </p>
             <p className="text-xs text-[#444444]">
               Class XII: {profile.twelfth_pct}% | Class X: {profile.tenth_pct}%

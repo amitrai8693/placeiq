@@ -198,4 +198,8 @@ class EmailLog(Base):
     to_email = Column(String(255), nullable=False, index=True)
     subject = Column(String(255), nullable=False)
     body = Column(Text, nullable=False)
+    provider = Column(String(32), default="console", nullable=False)
+    delivery_status = Column(String(32), default="sent", nullable=False)
+    attempts = Column(Integer, default=1, nullable=False)
+    last_error = Column(Text, default="", nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

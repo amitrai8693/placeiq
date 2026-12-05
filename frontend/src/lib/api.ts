@@ -20,19 +20,17 @@ export class ApiError extends Error {
 }
 
 async function refreshAccessToken(): Promise<string | null> {
-  const refresh = localStorage.getItem('placeiq_refresh_token');
-  if (!refresh) return null;
   try {
     const res = await fetch(`${API_BASE}/auth/refresh`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refresh }),
     });
     if (!res.ok) return null;
     const data = await res.json();
     localStorage.setItem('placeiq_access_token', data.access_token);
-    if (data.refresh_token) {
-      localStorage.setItem('placeiq_refresh_token', data.refresh_token);
+    if (data.user) {
+      localStorage.setItem('placeiq_user', JSON.stringify(data.user));
     }
     return data.access_token;
   } catch {
@@ -50,13 +48,24 @@ export async function apiFetch<T>(
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token) {
+  const isPublicAuthRoute =
+    path.startsWith('/auth/login') ||
+    path.startsWith('/auth/register') ||
+    path.startsWith('/auth/forgot-password') ||
+    path.startsWith('/auth/reset-password') ||
+    path.startsWith('/auth/resend-otp') ||
+    path.startsWith('/activate/');
+  if (token && !isPublicAuthRoute) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      credentials: 'include',
+      headers,
+    });
   } catch {
     throw new ApiError(0, {
       code: 'NETWORK_ERROR',
@@ -64,11 +73,15 @@ export async function apiFetch<T>(
     });
   }
 
-  if (res.status === 401 && retryOnAuth) {
+  if (res.status === 401 && retryOnAuth && !isPublicAuthRoute) {
     const newToken = await refreshAccessToken();
     if (newToken) {
       headers.set('Authorization', `Bearer ${newToken}`);
-      res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+      res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        credentials: 'include',
+        headers,
+      });
     }
   }
 
@@ -77,7 +90,9 @@ export async function apiFetch<T>(
     try {
       const parsed = await res.json();
       if (parsed.code && parsed.message) {
-        errBody = parsed;
+        const detailMsg =
+          Array.isArray(parsed.details) && parsed.details[0]?.msg ? `: ${parsed.details[0].msg}` : '';
+        errBody = { ...parsed, message: `${parsed.message}${detailMsg}`, details: parsed.details };
       } else if (parsed.detail) {
         errBody =
           typeof parsed.detail === 'string'

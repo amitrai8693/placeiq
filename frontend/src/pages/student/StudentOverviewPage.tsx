@@ -1,7 +1,7 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Briefcase, FileSearch, Gauge, Map, Sparkles, UserCheck } from 'lucide-react';
+import { Briefcase, FileSearch, Gauge, Lock, Map, Sparkles, UserCheck } from 'lucide-react';
 import { Badge, Button, Card, ProgressRing, Skeleton, StatCard } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
 import { StudentProfile } from '../../types/student';
@@ -12,7 +12,12 @@ export const StudentOverviewPage: React.FC = () => {
     queryFn: () => apiFetch<StudentProfile>('/students/me'),
   });
 
-  const { data: pred } = useQuery<{ probability: number; risk_level: string; predicted_package_band: string }>({
+  const { data: pred } = useQuery<{
+    locked?: boolean;
+    probability: number | null;
+    risk_level: string;
+    predicted_package_band: string;
+  }>({
     queryKey: ['student-prediction'],
     queryFn: () => apiFetch('/predictions/me'),
   });
@@ -24,13 +29,20 @@ export const StudentOverviewPage: React.FC = () => {
 
   if (pLoad || !profile) return <Skeleton className="h-96 w-full" />;
 
+  const isLocked = Boolean(pred?.locked) || !profile.completeness.ml_unlocked;
+  const cohortBadge = `${profile.program} ${profile.year} - Batch ${profile.batch_division} - Roll ${profile.roll_no}`;
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-display font-extrabold">Welcome, {profile.name}</h1>
+          <div className="inline-flex items-center gap-2 mb-1">
+            <Badge variant="neutral">{cohortBadge}</Badge>
+            <Badge variant="highlight">AY {profile.academic_year}</Badge>
+          </div>
+          <h1 className="text-3xl font-display font-extrabold">Welcome, {profile.display_name || profile.name}</h1>
           <p className="text-sm text-muted mt-1">
-            {profile.roll_no} · {profile.branch} · Target: <strong>{profile.target_role}</strong>
+            Target Role: <strong>{profile.target_role}</strong>
           </p>
         </div>
         <Badge variant="highlight">CGPA {profile.cgpa.toFixed(2)}</Badge>
@@ -39,10 +51,10 @@ export const StudentOverviewPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           label="Placement Odds"
-          value={`${pred?.probability ?? 0}%`}
-          delta={pred ? `${pred.risk_level} Risk` : 'Calculating'}
+          value={isLocked ? 'Locked' : `${pred?.probability ?? 0}%`}
+          delta={isLocked ? 'Fill Profile' : pred ? `${pred.risk_level} Risk` : 'Calculating'}
           highlight
-          icon={<Gauge className="w-4 h-4" />}
+          icon={isLocked ? <Lock className="w-4 h-4" /> : <Gauge className="w-4 h-4" />}
         />
         <StatCard
           label="Profile Ready"
@@ -52,7 +64,7 @@ export const StudentOverviewPage: React.FC = () => {
         />
         <StatCard
           label="Est. Package Band"
-          value={pred?.predicted_package_band || 'TBD'}
+          value={isLocked ? 'Locked' : pred?.predicted_package_band || 'TBD'}
           delta="ML Forecast"
           accent
           icon={<Sparkles className="w-4 h-4" />}
@@ -67,24 +79,45 @@ export const StudentOverviewPage: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <Card warm className="lg:col-span-5 flex flex-col items-center justify-center text-center gap-4">
-          <ProgressRing value={pred?.probability ?? 0} size={136} label="Readiness" />
-          <div className="flex flex-wrap justify-center gap-2">
-            <Link to="/student/prediction">
-              <Button size="sm" variant="primary" icon={<Gauge className="w-4 h-4" />}>
-                Open What-If Simulator
-              </Button>
-            </Link>
-            <Link to="/student/resume-analyzer">
-              <Button size="sm" variant="secondary" icon={<FileSearch className="w-4 h-4" />}>
-                Scan Resume
-              </Button>
-            </Link>
-            <Link to="/student/roadmap">
-              <Button size="sm" variant="highlight" icon={<Map className="w-4 h-4" />}>
-                My Roadmap
-              </Button>
-            </Link>
-          </div>
+          {isLocked ? (
+            <>
+              <div className="w-16 h-16 rounded-[18px] bg-surface nb-border nb-shadow-sm flex items-center justify-center">
+                <Lock className="w-8 h-8 text-accent" />
+              </div>
+              <div>
+                <h2 className="font-display font-extrabold text-lg">ML Prediction Locked</h2>
+                <p className="text-xs text-muted mt-1 max-w-xs">
+                  Add CGPA, 10th/12th marks, 3 skills, and 1 project in Profile to unlock placement predictions.
+                </p>
+              </div>
+              <Link to="/student/profile">
+                <Button size="sm" variant="primary" icon={<UserCheck className="w-4 h-4" />}>
+                  Complete Profile Now
+                </Button>
+              </Link>
+            </>
+          ) : (
+            <>
+              <ProgressRing value={pred?.probability ?? 0} size={136} label="Readiness" />
+              <div className="flex flex-wrap justify-center gap-2">
+                <Link to="/student/prediction">
+                  <Button size="sm" variant="primary" icon={<Gauge className="w-4 h-4" />}>
+                    Open What-If Simulator
+                  </Button>
+                </Link>
+                <Link to="/student/resume-analyzer">
+                  <Button size="sm" variant="secondary" icon={<FileSearch className="w-4 h-4" />}>
+                    Scan Resume
+                  </Button>
+                </Link>
+                <Link to="/student/roadmap">
+                  <Button size="sm" variant="highlight" icon={<Map className="w-4 h-4" />}>
+                    My Roadmap
+                  </Button>
+                </Link>
+              </div>
+            </>
+          )}
         </Card>
 
         <Card className="lg:col-span-7">

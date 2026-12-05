@@ -15,11 +15,13 @@ import {
   FileCheck2,
   FileText,
   Gauge,
+  Layers,
   LayoutDashboard,
   Map,
   Settings,
   Sparkles,
   TrendingUp,
+  Upload,
   User,
   Users,
 } from 'lucide-react';
@@ -49,6 +51,8 @@ export const STUDENT_NAV: NavItem[] = [
 
 export const ADMIN_NAV: NavItem[] = [
   { to: '/admin', label: 'TPO Analytics', icon: <BarChart3 className="w-4 h-4" /> },
+  { to: '/admin/import', label: 'Import Roster', icon: <Upload className="w-4 h-4" /> },
+  { to: '/admin/batches', label: 'Batches (A–E)', icon: <Layers className="w-4 h-4" /> },
   { to: '/admin/students', label: 'Students & CSV', icon: <Users className="w-4 h-4" /> },
   { to: '/admin/at-risk', label: 'At-Risk Radar', icon: <AlertTriangle className="w-4 h-4" /> },
   { to: '/admin/drives', label: 'Drives & Jobs', icon: <Calendar className="w-4 h-4" /> },

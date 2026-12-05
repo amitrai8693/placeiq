@@ -1,13 +1,15 @@
 import csv
+import hashlib
 import io
 import re
+import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
@@ -15,16 +17,31 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table as RL
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.errors import AppError
 from app.core.security import hash_password
 from app.models.platform import Announcement, AuditLog, EmailLog, Notification, Prediction
 from app.models.recruitment import Application, Company, Drive, Job
-from app.models.student import Student
+from app.models.student import (
+    Certification,
+    ImportHistory,
+    Internship,
+    Project,
+    Student,
+    StudentSkill,
+    TpoApprovalRequest,
+)
 from app.models.user import User
 from app.routers.jobs import evaluate_eligibility
-from app.routers.students import serialize_profile
+from app.routers.students import compute_completeness, serialize_profile
+from app.services.roster_service import (
+    VALID_DIVISIONS,
+    commit_roster_csv,
+    preview_roster_csv,
+    sync_batch_counts,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin-tpo"])
 
@@ -86,25 +103,60 @@ class AnnouncementRequest(BaseModel):
     category: str = "Drive"
 
 
+class AdminStudentCreate(BaseModel):
+    roll_no: str = Field(..., min_length=1, max_length=32)
+    display_name: str = Field(..., min_length=2, max_length=150)
+    batch_division: str = Field(default="A")
+    email: Optional[EmailStr] = None
+    phone: str = ""
+    cgpa: float = Field(default=0.0, ge=0.0, le=10.0)
+
+
+class AdminStudentUpdate(BaseModel):
+    display_name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    batch_division: Optional[str] = None
+    is_active: Optional[bool] = None
+    cgpa: Optional[float] = Field(default=None, ge=0.0, le=10.0)
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+
+
+class ApprovalDecisionRequest(BaseModel):
+    action: str  # approve | reject
+
+
 @router.get("/analytics")
 def get_tpo_analytics(
+    batch: str = Query(default=""),
     force_refresh: bool = Query(default=False),
     _admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
+    batch_div = batch.strip().upper()
     now_ts = time.time()
-    if not force_refresh and _ANALYTICS_CACHE["data"] and (now_ts - _ANALYTICS_CACHE["ts"]) < CACHE_TTL_SECONDS:
+    if (
+        not batch_div
+        and not force_refresh
+        and _ANALYTICS_CACHE["data"]
+        and (now_ts - _ANALYTICS_CACHE["ts"]) < CACHE_TTL_SECONDS
+    ):
         return _ANALYTICS_CACHE["data"]
 
-    total_students = db.query(Student).count()
-    selected_apps = (
+    st_query = db.query(Student)
+    if batch_div in VALID_DIVISIONS:
+        st_query = st_query.filter(Student.batch_division == batch_div)
+    total_students = st_query.count()
+
+    app_q = (
         db.query(Application, Job, Company, Student)
         .join(Job, Application.job_id == Job.id)
         .join(Company, Job.company_id == Company.id)
         .join(Student, Application.student_id == Student.user_id)
         .filter(Application.status == "selected")
-        .all()
     )
+    if batch_div in VALID_DIVISIONS:
+        app_q = app_q.filter(Student.batch_division == batch_div)
+    selected_apps = app_q.all()
     placed_student_ids = {s.user_id for _, _, _, s in selected_apps}
     placed_count = len(placed_student_ids)
     placed_pct = round((placed_count / max(1, total_students)) * 100, 1)
@@ -114,7 +166,10 @@ def get_tpo_analytics(
     max_pkg = round(max(pkgs), 2) if pkgs else 0.0
 
     # Branch-wise breakdown
-    branch_totals = dict(db.query(Student.branch, func.count(Student.user_id)).group_by(Student.branch).all())
+    br_q = db.query(Student.branch, func.count(Student.user_id))
+    if batch_div in VALID_DIVISIONS:
+        br_q = br_q.filter(Student.batch_division == batch_div)
+    branch_totals = dict(br_q.group_by(Student.branch).all())
     branch_placed: Dict[str, List[float]] = {}
     for _, job, _, st in selected_apps:
         branch_placed.setdefault(st.branch, []).append(job.package_lpa)
@@ -122,7 +177,6 @@ def get_tpo_analytics(
     branch_wise = []
     for br, tot in sorted(branch_totals.items()):
         br_pkgs = branch_placed.get(br, [])
-        # Unique placed count per branch
         br_unique = len({st.user_id for _, _, _, st in selected_apps if st.branch == br})
         branch_wise.append({
             "branch": br,
@@ -146,9 +200,12 @@ def get_tpo_analytics(
     )[:10]
 
     # Funnel counts
-    funnel_counts = dict(
-        db.query(Application.status, func.count(Application.id)).group_by(Application.status).all()
+    funnel_q = db.query(Application.status, func.count(Application.id)).join(
+        Student, Application.student_id == Student.user_id
     )
+    if batch_div in VALID_DIVISIONS:
+        funnel_q = funnel_q.filter(Student.batch_division == batch_div)
+    funnel_counts = dict(funnel_q.group_by(Application.status).all())
     funnel = [
         {"stage": "Applied", "count": sum(funnel_counts.values())},
         {"stage": "Shortlisted", "count": funnel_counts.get("shortlisted", 0) + funnel_counts.get("interview", 0) + funnel_counts.get("selected", 0)},
@@ -157,7 +214,10 @@ def get_tpo_analytics(
     ]
 
     # Monthly trend from applications
-    all_apps = db.query(Application).all()
+    all_apps_q = db.query(Application).join(Student, Application.student_id == Student.user_id)
+    if batch_div in VALID_DIVISIONS:
+        all_apps_q = all_apps_q.filter(Student.batch_division == batch_div)
+    all_apps = all_apps_q.all()
     month_buckets: Dict[str, Dict[str, int]] = {}
     for a in all_apps:
         key = a.applied_at.strftime("%b %Y")
@@ -168,10 +228,13 @@ def get_tpo_analytics(
     monthly_trend = list(month_buckets.values())[-6:]
 
     # Latest risk count
-    latest_preds = db.query(Prediction).order_by(Prediction.id.desc()).all()
+    pred_q = db.query(Prediction, Student).join(Student, Prediction.student_id == Student.user_id)
+    if batch_div in VALID_DIVISIONS:
+        pred_q = pred_q.filter(Student.batch_division == batch_div)
+    latest_preds = pred_q.order_by(Prediction.id.desc()).all()
     seen_st = set()
     high_risk = 0
-    for p in latest_preds:
+    for p, _st in latest_preds:
         if p.student_id not in seen_st:
             seen_st.add(p.student_id)
             if p.risk_level == "High":
@@ -193,34 +256,68 @@ def get_tpo_analytics(
         "funnel": funnel,
         "monthly_trend": monthly_trend,
     }
-    _ANALYTICS_CACHE["ts"] = now_ts
-    _ANALYTICS_CACHE["data"] = data
+    if not batch_div:
+        _ANALYTICS_CACHE["ts"] = now_ts
+        _ANALYTICS_CACHE["data"] = data
     return data
+
+
+def _student_completeness_map(db: Session) -> Dict[int, int]:
+    skills_cnt = dict(db.query(StudentSkill.student_id, func.count(StudentSkill.id)).group_by(StudentSkill.student_id).all())
+    proj_cnt = dict(db.query(Project.student_id, func.count(Project.id)).group_by(Project.student_id).all())
+    intern_cnt = dict(db.query(Internship.student_id, func.count(Internship.id)).group_by(Internship.student_id).all())
+    cert_cnt = dict(db.query(Certification.student_id, func.count(Certification.id)).group_by(Certification.student_id).all())
+    rows = db.query(Student, User).join(User, Student.user_id == User.id).all()
+    out: Dict[int, int] = {}
+    for st, usr in rows:
+        comp = compute_completeness(
+            st,
+            skills_cnt.get(st.user_id, 0),
+            proj_cnt.get(st.user_id, 0),
+            intern_cnt.get(st.user_id, 0),
+            cert_cnt.get(st.user_id, 0),
+            bool(usr.email),
+        )
+        out[st.user_id] = comp.percentage
+    return out
 
 
 @router.get("/students")
 def list_students(
     q: str = Query(default=""),
     branch: str = Query(default=""),
+    batch: str = Query(default=""),
+    claimed: str = Query(default=""),  # claimed | unclaimed | ""
     min_cgpa: float = Query(default=0.0),
+    min_completeness: int = Query(default=0),
     risk: str = Query(default=""),
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=25, ge=1, le=200),
+    page_size: int = Query(default=25, ge=1, le=350),
     _admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
     query = db.query(Student, User).join(User, Student.user_id == User.id)
     if branch.strip():
         query = query.filter(Student.branch == branch.strip().upper())
+    if batch.strip().upper() in VALID_DIVISIONS:
+        query = query.filter(Student.batch_division == batch.strip().upper())
+    if claimed == "claimed":
+        query = query.filter(Student.profile_claimed.is_(True))
+    elif claimed == "unclaimed":
+        query = query.filter(Student.profile_claimed.is_(False))
     if min_cgpa > 0:
         query = query.filter(Student.cgpa >= min_cgpa)
     if q.strip():
         pat = f"%{q.strip()}%"
-        query = query.filter((User.name.ilike(pat)) | (Student.roll_no.ilike(pat)) | (User.email.ilike(pat)))
+        query = query.filter(
+            (Student.display_name.ilike(pat))
+            | (User.name.ilike(pat))
+            | (Student.roll_no.ilike(pat))
+            | (User.email.ilike(pat))
+        )
 
-    rows = query.order_by(Student.cgpa.desc()).all()
+    rows = query.order_by(Student.batch_division.asc(), Student.roll_no.asc()).all()
 
-    # Latest predictions map
     preds = db.query(Prediction).order_by(Prediction.id.desc()).all()
     pred_map: Dict[int, Prediction] = {}
     for p in preds:
@@ -230,6 +327,7 @@ def list_students(
     selected_ids = {
         a.student_id for a in db.query(Application).filter(Application.status == "selected").all()
     }
+    comp_map = _student_completeness_map(db)
 
     filtered = []
     for st, usr in rows:
@@ -237,13 +335,24 @@ def list_students(
         r_lvl = pr.risk_level if pr else "Medium"
         if risk.strip() and r_lvl.lower() != risk.strip().lower():
             continue
+        comp_pct = comp_map.get(st.user_id, 0)
+        if min_completeness > 0 and comp_pct < min_completeness:
+            continue
+        disp = st.display_name or usr.name
         filtered.append({
             "user_id": st.user_id,
-            "name": usr.name,
+            "name": disp,
+            "display_name": disp,
             "email": usr.email,
             "roll_no": st.roll_no,
+            "program": st.program,
+            "year": st.year,
+            "batch_division": st.batch_division,
             "branch": st.branch,
-            "batch": st.batch,
+            "passout_year": st.passout_year,
+            "profile_claimed": st.profile_claimed,
+            "is_active": st.is_active and usr.is_active,
+            "completeness_pct": comp_pct,
             "cgpa": st.cgpa,
             "backlogs": st.backlogs,
             "target_role": st.target_role,
@@ -255,6 +364,361 @@ def list_students(
     total = len(filtered)
     start = (page - 1) * page_size
     return {"total": total, "page": page, "page_size": page_size, "items": filtered[start : start + page_size]}
+
+
+@router.post("/students/import")
+async def import_roster_endpoint(
+    file: UploadFile = File(...),
+    confirm: bool = Query(default=False),
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    if not (file.filename or "").lower().endswith(".csv"):
+        raise AppError(400, "INVALID_FILE_TYPE", "Please upload a .csv roster file")
+    content = await file.read()
+    if not confirm:
+        return preview_roster_csv(db, content)
+    res = commit_roster_csv(db, content, admin.id, file.filename or "roster.csv")
+    invalidate_analytics_cache()
+    return res
+
+
+@router.get("/students/import-history")
+def list_import_history(
+    _admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(ImportHistory).order_by(ImportHistory.created_at.desc()).limit(30).all()
+    user_names = {u.id: u.name for u in db.query(User).filter(User.role == "admin").all()}
+    return [
+        {
+            "id": r.id,
+            "imported_by_name": user_names.get(r.imported_by, "CLI / System"),
+            "filename": r.filename,
+            "total_rows": r.total_rows,
+            "inserted_count": r.inserted_count,
+            "updated_count": r.updated_count,
+            "error_count": r.error_count,
+            "batch_counts": r.batch_counts,
+            "status": r.status,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
+
+
+@router.get("/students/export-csv")
+def export_students_csv(
+    batch: str = Query(default=""),
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Student, User).join(User, Student.user_id == User.id)
+    batch_div = batch.strip().upper()
+    if batch_div in VALID_DIVISIONS:
+        q = q.filter(Student.batch_division == batch_div)
+    rows = q.order_by(Student.batch_division.asc(), Student.roll_no.asc()).all()
+    comp_map = _student_completeness_map(db)
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["roll_no", "display_name", "program", "year", "batch_division", "profile_claimed", "cgpa", "completeness_pct"])
+    for st, usr in rows:
+        writer.writerow([
+            st.roll_no,
+            st.display_name or usr.name,
+            st.program,
+            st.year,
+            st.batch_division,
+            st.profile_claimed,
+            st.cgpa,
+            comp_map.get(st.user_id, 0),
+        ])
+
+    log_audit(db, admin.id, "ROSTER_EXPORT", "students", batch_div or "ALL", {"count": len(rows)})
+    db.commit()
+
+    byte_buf = io.BytesIO(buf.getvalue().encode("utf-8"))
+    return StreamingResponse(
+        byte_buf,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="placeiq_students_export.csv"'},
+    )
+
+
+@router.post("/students", status_code=201)
+def create_single_student(
+    payload: AdminStudentCreate,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    div = payload.batch_division.strip().upper()
+    if div not in VALID_DIVISIONS:
+        raise AppError(400, "INVALID_BATCH", "Batch division must be A, B, C, D, or E")
+    roll = payload.roll_no.strip()
+    if db.query(Student).filter(Student.roll_no == roll).first():
+        raise AppError(409, "ROLL_EXISTS", "Roll number already exists")
+    email_low = payload.email.lower() if payload.email else None
+    if email_low and db.query(User).filter(User.email == email_low).first():
+        raise AppError(409, "EMAIL_EXISTS", "Email already exists")
+
+    disp = " ".join(payload.display_name.strip().split())
+    usr = User(
+        name=disp,
+        email=email_low,
+        password_hash=hash_password(secrets.token_urlsafe(24)),
+        role="student",
+        is_active=True,
+    )
+    db.add(usr)
+    db.flush()
+    st = Student(
+        user_id=usr.id,
+        roll_no=roll,
+        display_name=disp,
+        program="MCA",
+        year="FY",
+        batch_division=div,
+        academic_year="2026-27",
+        semester=1,
+        profile_claimed=False,
+        branch="MCA",
+        passout_year=2028,
+        cgpa=payload.cgpa,
+        phone=payload.phone.strip(),
+    )
+    db.add(st)
+    db.flush()
+    sync_batch_counts(db)
+    log_audit(db, admin.id, "CREATE_STUDENT", "student", str(usr.id), {"batch_division": div})
+    db.commit()
+    invalidate_analytics_cache()
+    return {"user_id": usr.id, "roll_no": st.roll_no, "batch_division": st.batch_division}
+
+
+@router.patch("/students/{student_id}")
+def update_student_admin(
+    student_id: int,
+    payload: AdminStudentUpdate,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    st = db.query(Student).filter(Student.user_id == student_id).first()
+    usr = db.query(User).filter(User.id == student_id).first()
+    if not st or not usr:
+        raise AppError(404, "STUDENT_NOT_FOUND", "Student not found")
+
+    changes: Dict[str, Any] = {}
+    if payload.display_name is not None:
+        disp = " ".join(payload.display_name.strip().split())
+        st.display_name = disp
+        usr.name = disp
+        changes["display_name_updated"] = True
+    if payload.batch_division is not None:
+        div = payload.batch_division.strip().upper()
+        if div not in VALID_DIVISIONS:
+            raise AppError(400, "INVALID_BATCH", "Batch division must be A, B, C, D, or E")
+        changes["batch_moved"] = f"{st.batch_division}->{div}"
+        st.batch_division = div
+    if payload.is_active is not None:
+        st.is_active = payload.is_active
+        usr.is_active = payload.is_active
+        changes["is_active"] = payload.is_active
+    if payload.cgpa is not None:
+        st.cgpa = payload.cgpa
+        changes["cgpa"] = payload.cgpa
+    if payload.phone is not None:
+        st.phone = payload.phone.strip()
+        changes["phone_updated"] = True
+    if payload.email is not None:
+        email_low = payload.email.lower()
+        conflict = db.query(User).filter(User.email == email_low, User.id != usr.id).first()
+        if conflict:
+            raise AppError(409, "EMAIL_EXISTS", "Email already in use")
+        usr.email = email_low
+        changes["email_updated"] = True
+
+    db.flush()
+    sync_batch_counts(db)
+    log_audit(db, admin.id, "UPDATE_STUDENT", "student", str(student_id), changes)
+    db.commit()
+    invalidate_analytics_cache()
+    return {"user_id": student_id, "batch_division": st.batch_division, "is_active": st.is_active}
+
+
+@router.get("/batches")
+def list_batches_overview(
+    _admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    sync_batch_counts(db)
+    db.commit()
+    comp_map = _student_completeness_map(db)
+    students = db.query(Student).all()
+
+    out = []
+    for div in sorted(VALID_DIVISIONS):
+        group = [s for s in students if s.batch_division == div and s.program == "MCA" and s.year == "FY"]
+        total = len(group)
+        activated = sum(1 for s in group if s.profile_claimed)
+        completed = sum(1 for s in group if comp_map.get(s.user_id, 0) >= 80)
+        avg_comp = round(sum(comp_map.get(s.user_id, 0) for s in group) / max(1, total), 1)
+        out.append({
+            "division": div,
+            "program": "MCA",
+            "year": "FY",
+            "total": total,
+            "activated": activated,
+            "unactivated": total - activated,
+            "profile_completed": completed,
+            "avg_completeness": avg_comp,
+        })
+    return out
+
+
+@router.get("/batches/{division}")
+def get_batch_detail(
+    division: str,
+    _admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    div = division.strip().upper()
+    if div not in VALID_DIVISIONS:
+        raise AppError(400, "INVALID_BATCH", "Division must be A, B, C, D, or E")
+    comp_map = _student_completeness_map(db)
+    rows = (
+        db.query(Student, User)
+        .join(User, Student.user_id == User.id)
+        .filter(Student.batch_division == div, Student.program == "MCA", Student.year == "FY")
+        .order_by(Student.roll_no.asc())
+        .all()
+    )
+    items = [
+        {
+            "user_id": st.user_id,
+            "roll_no": st.roll_no,
+            "display_name": st.display_name or usr.name,
+            "email": usr.email,
+            "profile_claimed": st.profile_claimed,
+            "is_active": st.is_active,
+            "cgpa": st.cgpa,
+            "completeness_pct": comp_map.get(st.user_id, 0),
+        }
+        for st, usr in rows
+    ]
+    total = len(items)
+    activated = sum(1 for i in items if i["profile_claimed"])
+    return {
+        "division": div,
+        "program": "MCA",
+        "year": "FY",
+        "total": total,
+        "activated": activated,
+        "unactivated": total - activated,
+        "avg_completeness": round(sum(i["completeness_pct"] for i in items) / max(1, total), 1),
+        "students": items,
+    }
+
+
+@router.post("/batches/{division}/remind")
+def remind_unactivated_batch(
+    division: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    div = division.strip().upper()
+    if div not in VALID_DIVISIONS:
+        raise AppError(400, "INVALID_BATCH", "Division must be A, B, C, D, or E")
+    rows = (
+        db.query(Student, User)
+        .join(User, Student.user_id == User.id)
+        .filter(Student.batch_division == div, Student.profile_claimed.is_(False))
+        .all()
+    )
+    for st, usr in rows:
+        db.add(
+            Notification(
+                user_id=usr.id,
+                title=f"Activate Your PlaceIQ MCA FY Batch {div} Account",
+                body="Visit /activate and verify your roll number to complete your placement profile.",
+                type="reminder",
+            )
+        )
+        if usr.email:
+            db.add(
+                EmailLog(
+                    to_email=usr.email,
+                    subject=f"PlaceIQ Activation Reminder - MCA FY Batch {div}",
+                    body="Please activate your PlaceIQ account via the Student Activation portal.",
+                )
+            )
+    log_audit(db, admin.id, "REMIND_UNACTIVATED_BATCH", "batch", div, {"count": len(rows)})
+    db.commit()
+    return {"division": div, "reminded_count": len(rows)}
+
+
+@router.get("/approvals")
+def list_tpo_approvals(
+    _admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(TpoApprovalRequest, Student)
+        .join(Student, TpoApprovalRequest.student_id == Student.user_id)
+        .order_by(TpoApprovalRequest.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "student_id": r.student_id,
+            "roll_no": st.roll_no,
+            "display_name": st.display_name,
+            "batch_division": st.batch_division,
+            "requested_email": r.requested_email,
+            "requested_phone": r.requested_phone,
+            "status": r.status,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r, st in rows
+    ]
+
+
+@router.post("/approvals/{req_id}/decide")
+def decide_tpo_approval(
+    req_id: int,
+    payload: ApprovalDecisionRequest,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    req = db.query(TpoApprovalRequest).filter(TpoApprovalRequest.id == req_id).first()
+    if not req:
+        raise AppError(404, "APPROVAL_NOT_FOUND", "Approval request not found")
+    if payload.action not in ("approve", "reject"):
+        raise AppError(400, "INVALID_ACTION", "Action must be approve or reject")
+
+    settings = get_settings()
+    code = ""
+    if payload.action == "approve":
+        code = f"{secrets.randbelow(900000) + 100000}"
+        req.status = "approved"
+        req.approval_token_hash = hashlib.sha256(f"{settings.NAME_HASH_SALT}:{code}".encode("utf-8")).hexdigest()
+        db.add(
+            EmailLog(
+                to_email=req.requested_email,
+                subject="PlaceIQ TPO Activation Approval Code",
+                body=f"Your TPO-approved one-time activation code is {code}.",
+            )
+        )
+    else:
+        req.status = "rejected"
+
+    req.decided_by = admin.id
+    req.decided_at = datetime.now(timezone.utc)
+    log_audit(db, admin.id, f"TPO_APPROVAL_{req.status.upper()}", "approval", str(req_id))
+    db.commit()
+    return {"id": req.id, "status": req.status, "approval_code": code if settings.ENVIRONMENT == "development" else None}
 
 
 @router.get("/students/{student_id}")
@@ -310,7 +774,7 @@ async def import_students_csv(
             errors.append({"row": row_num, "email": email, "reason": "CGPA must be a number between 0 and 10"})
             continue
         try:
-            batch = int(row.get("batch", "2026"))
+            passout = int(row.get("batch", "2026"))
         except ValueError:
             errors.append({"row": row_num, "email": email, "reason": "Batch must be a valid year integer"})
             continue
@@ -334,8 +798,10 @@ async def import_students_csv(
             Student(
                 user_id=usr.id,
                 roll_no=roll_no,
+                display_name=name,
                 branch=branch,
-                batch=batch,
+                passout_year=passout,
+                profile_claimed=True,
                 cgpa=cgpa,
                 backlogs=backlogs,
                 tenth_pct=float(row.get("tenth_pct", "75") or 75),
@@ -353,6 +819,7 @@ async def import_students_csv(
 
 @router.get("/at-risk")
 def list_at_risk_students(
+    batch: str = Query(default=""),
     _admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
@@ -362,7 +829,11 @@ def list_at_risk_students(
         if p.student_id not in latest:
             latest[p.student_id] = p
 
-    rows = db.query(Student, User).join(User, Student.user_id == User.id).all()
+    q = db.query(Student, User).join(User, Student.user_id == User.id)
+    batch_div = batch.strip().upper()
+    if batch_div in VALID_DIVISIONS:
+        q = q.filter(Student.batch_division == batch_div)
+    rows = q.all()
     at_risk = []
     for st, usr in rows:
         pr = latest.get(st.user_id)
@@ -376,9 +847,10 @@ def list_at_risk_students(
         interventions.append("Assign 2-week DSA + Mock Interview Mentorship")
         at_risk.append({
             "user_id": st.user_id,
-            "name": usr.name,
+            "name": st.display_name or usr.name,
             "email": usr.email,
             "roll_no": st.roll_no,
+            "batch_division": st.batch_division,
             "branch": st.branch,
             "cgpa": st.cgpa,
             "backlogs": st.backlogs,
@@ -607,7 +1079,9 @@ def export_report(
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
-    analytics = get_tpo_analytics(force_refresh=True, _admin=admin, db=db)
+    analytics = get_tpo_analytics(batch="", force_refresh=True, _admin=admin, db=db)
+    log_audit(db, admin.id, "EXPORT_REPORT", "report", format)
+    db.commit()
 
     if format == "xlsx":
         wb = Workbook()

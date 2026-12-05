@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { BellRing, Cpu } from 'lucide-react';
-import { Badge, Button, Card, Input, Skeleton, Table, Column } from '../../components/ui';
+import { Badge, Button, Card, Input, Select, Skeleton, Table, Column } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -21,13 +21,15 @@ interface AtRiskStudent {
 export const AdminAtRiskPage: React.FC = () => {
   const { showToast } = useToast();
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [batchFilter, setBatchFilter] = useState('');
   const [nudgeMessage, setNudgeMessage] = useState(
     'Please schedule a 1-on-1 TPO mentorship session and complete 2 DSA practice quizzes this week.'
   );
 
   const { data: students = [], isLoading, refetch } = useQuery<AtRiskStudent[]>({
-    queryKey: ['admin-at-risk'],
-    queryFn: () => apiFetch<AtRiskStudent[]>('/admin/at-risk'),
+    queryKey: ['admin-at-risk', batchFilter],
+    queryFn: () =>
+      apiFetch<AtRiskStudent[]>(batchFilter ? `/admin/at-risk?batch=${batchFilter}` : '/admin/at-risk'),
   });
 
   const nudgeMut = useMutation({
@@ -146,6 +148,17 @@ export const AdminAtRiskPage: React.FC = () => {
       </div>
 
       <Card warm className="flex flex-col md:flex-row items-end gap-4">
+        <div className="w-full md:w-44">
+          <Select
+            label="Filter Batch"
+            value={batchFilter}
+            onChange={(e) => setBatchFilter(e.target.value)}
+            options={[
+              { value: '', label: 'All Batches' },
+              ...['A', 'B', 'C', 'D', 'E'].map((d) => ({ value: d, label: `Batch ${d}` })),
+            ]}
+          />
+        </div>
         <div className="flex-1 w-full">
           <Input
             label={`Bulk Nudge Message (${selectedIds.length > 0 ? `${selectedIds.length} selected` : 'Top 15 highest risk'})`}

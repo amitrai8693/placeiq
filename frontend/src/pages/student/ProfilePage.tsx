@@ -42,9 +42,9 @@ export const ProfilePage: React.FC = () => {
   });
 
   const [form, setForm] = useState({
-    name: '',
-    branch: 'CSE',
-    batch: '2026',
+    display_name: '',
+    branch: 'MCA',
+    passout_year: '2028',
     cgpa: '0',
     backlogs: '0',
     tenth_pct: '0',
@@ -76,9 +76,9 @@ export const ProfilePage: React.FC = () => {
   useEffect(() => {
     if (profile) {
       setForm({
-        name: profile.name,
+        display_name: profile.display_name || profile.name,
         branch: profile.branch,
-        batch: String(profile.batch),
+        passout_year: String(profile.passout_year),
         cgpa: String(profile.cgpa),
         backlogs: String(profile.backlogs),
         tenth_pct: String(profile.tenth_pct),
@@ -103,9 +103,9 @@ export const ProfilePage: React.FC = () => {
       apiFetch<StudentProfile>('/students/me', {
         method: 'PUT',
         body: JSON.stringify({
-          name: form.name,
+          display_name: form.display_name,
           branch: form.branch,
-          batch: Number(form.batch),
+          passout_year: Number(form.passout_year),
           cgpa: Number(form.cgpa),
           backlogs: Number(form.backlogs),
           tenth_pct: Number(form.tenth_pct),
@@ -224,9 +224,15 @@ export const ProfilePage: React.FC = () => {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-display font-extrabold">Profile & Career Portfolio</h1>
+          <div className="inline-flex items-center gap-2 mb-1">
+            <Badge variant="neutral">
+              {profile.program} {profile.year} - Batch {profile.batch_division} - Roll {profile.roll_no}
+            </Badge>
+            <Badge variant="neutral">Sem {profile.semester}</Badge>
+          </div>
+          <h1 className="text-3xl font-display font-extrabold">Profile &amp; Career Portfolio</h1>
           <p className="text-sm text-muted mt-1">
-            Roll No: <span className="font-bold text-ink">{profile.roll_no}</span> · Keep your metrics accurate for ML predictions & drive eligibility.
+            Edit your display name (if multi-word) and complete academic metrics to unlock ML placement predictions.
           </p>
         </div>
         <Badge variant="highlight">Completeness: {profile.completeness.percentage}%</Badge>
@@ -272,22 +278,23 @@ export const ProfilePage: React.FC = () => {
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
         >
           <Input
-            label="Full Name"
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            label="Display Name (Editable)"
+            value={form.display_name}
+            onChange={(e) => setForm({ ...form, display_name: e.target.value })}
+            helperText="First + Surname only (update if you have a multi-word first name)"
             required
           />
           <Select
-            label="Branch"
+            label="Branch / Program"
             value={form.branch}
             onChange={(e) => setForm({ ...form, branch: e.target.value })}
-            options={['CSE', 'IT', 'ECE', 'EEE', 'ME', 'CE'].map((b) => ({ value: b, label: b }))}
+            options={['MCA', 'CSE', 'IT', 'ECE', 'EEE', 'ME', 'CE'].map((b) => ({ value: b, label: b }))}
           />
           <Input
-            label="Batch Year"
+            label="Passout Year"
             type="number"
-            value={form.batch}
-            onChange={(e) => setForm({ ...form, batch: e.target.value })}
+            value={form.passout_year}
+            onChange={(e) => setForm({ ...form, passout_year: e.target.value })}
           />
           <Input
             label="CGPA (out of 10)"

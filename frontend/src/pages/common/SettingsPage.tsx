@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { Download, KeyRound, Moon, Sun, Trash2 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Download, KeyRound, Laptop, Moon, Sun, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Card, Input } from '../../components/ui';
 import { useAccessibility } from '../../context/AccessibilityContext';
@@ -14,9 +14,26 @@ export const SettingsPage: React.FC = () => {
   const { user, clearSession } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const qc = useQueryClient();
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+
+  const { data: trustedDevices = [] } = useQuery<
+    Array<{ id: number; device_label: string; last_used_at: string; expires_at: string }>
+  >({
+    queryKey: ['trusted-devices'],
+    queryFn: () => apiFetch('/auth/trusted-devices'),
+  });
+
+  const revokeDeviceMut = useMutation({
+    mutationFn: (id: number) => apiFetch(`/auth/trusted-devices/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['trusted-devices'] });
+      showToast('Trusted device revoked.', 'info');
+    },
+    onError: (err: Error) => showToast(err.message, 'error'),
+  });
 
   const pwMut = useMutation({
     mutationFn: () =>
@@ -110,7 +127,8 @@ export const SettingsPage: React.FC = () => {
           <Input
             label="New Password"
             type="password"
-            minLength={6}
+            minLength={8}
+            helperText="Min 8 chars, uppercase, lowercase, and number"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             required
@@ -120,6 +138,39 @@ export const SettingsPage: React.FC = () => {
           </Button>
         </form>
       </Card>
+
+      {user?.role !== 'admin' && (
+        <Card>
+          <h2 className="text-lg font-display font-extrabold mb-3 flex items-center gap-2">
+            <Laptop className="w-5 h-5 text-accent" /> Trusted Devices (30-Day OTP Skip)
+          </h2>
+          {trustedDevices.length === 0 ? (
+            <p className="text-xs text-muted">No trusted devices registered on this account.</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {trustedDevices.map((d) => (
+                <div
+                  key={d.id}
+                  className="p-3 rounded-[12px] bg-surface-warm nb-border flex items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <div className="font-display font-bold">{d.device_label}</div>
+                    <div className="text-muted">Expires {new Date(d.expires_at).toLocaleDateString()}</div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    loading={revokeDeviceMut.isPending}
+                    onClick={() => revokeDeviceMut.mutate(d.id)}
+                  >
+                    Revoke
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       <Card warm className="flex flex-wrap items-center justify-between gap-4">
         <div>

@@ -61,8 +61,8 @@ export const LandingPage: React.FC = () => {
                 <Link to="/login">
                   <Button variant="secondary">Sign In</Button>
                 </Link>
-                <Link to="/register">
-                  <Button variant="primary">Get Started</Button>
+                <Link to="/activate">
+                  <Button variant="primary">Activate Account</Button>
                 </Link>
               </>
             )}
@@ -93,9 +93,9 @@ export const LandingPage: React.FC = () => {
                   Launch Portal
                 </Button>
               </Link>
-              <Link to="/register">
+              <Link to="/activate">
                 <Button size="lg" variant="highlight">
-                  Student Registration
+                  Activate MCA FY Roll No
                 </Button>
               </Link>
             </div>

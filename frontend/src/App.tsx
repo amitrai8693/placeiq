@@ -8,6 +8,7 @@ import { ProtectedRoute } from './routes/ProtectedRoute';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { ActivatePage } from './pages/ActivatePage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { AdminLayout, RecruiterLayout, StudentLayout } from './pages/RoleLayouts';
 import { StudentOverviewPage } from './pages/student/StudentOverviewPage';
@@ -23,6 +24,8 @@ import { PracticeZonePage } from './pages/student/PracticeZonePage';
 import { MockInterviewPage } from './pages/student/MockInterviewPage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminStudentsPage } from './pages/admin/AdminStudentsPage';
+import { AdminImportPage } from './pages/admin/AdminImportPage';
+import { AdminBatchesPage } from './pages/admin/AdminBatchesPage';
 import { AdminAtRiskPage } from './pages/admin/AdminAtRiskPage';
 import { AdminDrivesPage } from './pages/admin/AdminDrivesPage';
 import { AdminReportsPage } from './pages/admin/AdminReportsPage';
@@ -94,7 +97,19 @@ export const App: React.FC = () => {
                     <Route path="/" element={<LandingPage />} />
                     <Route path="/login" element={<LoginPage />} />
                     <Route path="/register" element={<RegisterPage />} />
+                    <Route path="/activate" element={<ActivatePage />} />
                     <Route path="/403" element={<UnauthorizedPage />} />
+
+                    <Route
+                      path="/dashboard"
+                      element={
+                        <ProtectedRoute allowedRoles={['student']}>
+                          <StudentLayout />
+                        </ProtectedRoute>
+                      }
+                    >
+                      <Route index element={<StudentOverviewPage />} />
+                    </Route>
 
                     <Route
                       path="/student/*"
@@ -132,6 +147,9 @@ export const App: React.FC = () => {
                       }
                     >
                       <Route index element={<AdminDashboardPage />} />
+                      <Route path="import" element={<AdminImportPage />} />
+                      <Route path="batches" element={<AdminBatchesPage />} />
+                      <Route path="batches/:division" element={<AdminBatchesPage />} />
                       <Route path="students" element={<AdminStudentsPage />} />
                       <Route path="at-risk" element={<AdminAtRiskPage />} />
                       <Route path="drives" element={<AdminDrivesPage />} />

@@ -12,12 +12,14 @@ if BACKEND_DIR not in sys.path:
 # Point SQLite DB to backend/placeiq.db when using default relative sqlite url
 os.chdir(BACKEND_DIR)
 
+from app.core.config import get_settings  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.models import (  # noqa: E402
     AlumniStory,
     Announcement,
     Application,
+    Batch,
     Certification,
     Company,
     Drive,
@@ -304,114 +306,128 @@ def seed():
             db.flush()
             db.add(Recruiter(user_id=r_user.id, company_id=comp.id))
 
-        # 5. Students (150)
+        # 4b. Seed MCA FY Batches A-E
+        for div in ("A", "B", "C", "D", "E"):
+            db.add(Batch(program="MCA", year="FY", division=div, student_count=0))
+        db.flush()
+
+        # 5. Optional Demo Students (150) — gated behind SEED_DEMO_DATA=true
+        seed_demo = os.environ.get("SEED_DEMO_DATA", "").lower() == "true" or get_settings().SEED_DEMO_DATA
         student_objs = []
         role_names = [r[0] for r in ROLES_CATALOG_DATA[:10]]
-        for i in range(1, 151):
-            fname = FIRST_NAMES[(i - 1) % len(FIRST_NAMES)]
-            lname = LAST_NAMES[((i - 1) * 3) % len(LAST_NAMES)]
-            branch = RNG.choices(BRANCHES, weights=BRANCH_WEIGHTS, k=1)[0]
-            cgpa = round(min(9.9, max(5.2, RNG.gauss(7.85, 0.95))), 2)
-            backlogs = 0 if cgpa >= 7.0 or RNG.random() < 0.72 else RNG.choice([1, 1, 2, 3])
-            tenth = round(min(98.5, max(62.0, cgpa * 9.5 + RNG.uniform(-4, 6))), 1)
-            twelfth = round(min(98.0, max(60.0, cgpa * 9.2 + RNG.uniform(-5, 6))), 1)
+        if seed_demo:
+            for i in range(1, 151):
+                fname = FIRST_NAMES[(i - 1) % len(FIRST_NAMES)]
+                lname = LAST_NAMES[((i - 1) * 3) % len(LAST_NAMES)]
+                branch = RNG.choices(BRANCHES, weights=BRANCH_WEIGHTS, k=1)[0]
+                cgpa = round(min(9.9, max(5.2, RNG.gauss(7.85, 0.95))), 2)
+                backlogs = 0 if cgpa >= 7.0 or RNG.random() < 0.72 else RNG.choice([1, 1, 2, 3])
+                tenth = round(min(98.5, max(62.0, cgpa * 9.5 + RNG.uniform(-4, 6))), 1)
+                twelfth = round(min(98.0, max(60.0, cgpa * 9.2 + RNG.uniform(-5, 6))), 1)
 
-            u = User(
-                name=f"{fname} {lname}",
-                email=f"student{i}@placeiq.edu",
-                password_hash=student_hash,
-                role="student",
-                is_active=True,
-            )
-            db.add(u)
+                u = User(
+                    name=f"{fname} {lname}",
+                    email=f"student{i}@placeiq.edu",
+                    password_hash=student_hash,
+                    role="student",
+                    is_active=True,
+                )
+                db.add(u)
+                db.flush()
+
+                target = role_names[i % len(role_names)]
+                st = Student(
+                    user_id=u.id,
+                    roll_no=f"{branch}2026{i:03d}",
+                    display_name=f"{fname} {lname}",
+                    program="B.Tech",
+                    year="BE",
+                    batch_division=RNG.choice(["A", "B", "C", "D", "E"]),
+                    academic_year="2025-26",
+                    semester=8,
+                    profile_claimed=True,
+                    branch=branch,
+                    passout_year=2026,
+                    cgpa=cgpa,
+                    backlogs=backlogs,
+                    tenth_pct=tenth,
+                    twelfth_pct=twelfth,
+                    phone=f"+91 98{RNG.randint(10000000, 99999999)}",
+                    github_url=f"https://github.com/{fname.lower()}{i}",
+                    linkedin_url=f"https://linkedin.com/in/{fname.lower()}-{lname.lower()}-{i}",
+                    target_role=target,
+                    about=f"Final-year {branch} undergraduate passionate about {target} and scalable problem solving.",
+                )
+                db.add(st)
+                student_objs.append(st)
+
+                # Assign 5-9 skills
+                chosen_skills = RNG.sample(skill_objs, k=RNG.randint(5, 9))
+                for sk in chosen_skills:
+                    lvl = RNG.randint(2, 5) if cgpa >= 7.5 else RNG.randint(1, 4)
+                    db.add(StudentSkill(student_id=u.id, skill_id=sk.id, level=lvl))
+
+                # Assign 1-3 projects
+                for p_idx in range(RNG.randint(1, 3)):
+                    db.add(
+                        Project(
+                            student_id=u.id,
+                            title=f"{['Smart', 'Cloud', 'AI', 'Distributed', 'Real-Time'][p_idx % 5]} {target.split()[0]} Platform {p_idx+1}",
+                            description="Built end-to-end architecture with automated tests, REST APIs, and responsive analytics dashboard.",
+                            tech_stack=", ".join([s.name for s in chosen_skills[:3]]),
+                            link=f"https://github.com/{fname.lower()}{i}/project-{p_idx+1}",
+                        )
+                    )
+
+                # Internships for ~55% of students
+                if RNG.random() < 0.55:
+                    db.add(
+                        Internship(
+                            student_id=u.id,
+                            company=RNG.choice(COMPANIES_DATA)[0],
+                            role=f"{target} Intern",
+                            duration_months=RNG.choice([2, 3, 6]),
+                            description="Contributed to production sprint deliverables, API optimization, and unit test coverage.",
+                        )
+                    )
+
+                # Certifications
+                if RNG.random() < 0.7:
+                    db.add(
+                        Certification(
+                            student_id=u.id,
+                            title=RNG.choice([
+                                "AWS Certified Cloud Practitioner",
+                                "Google Data Analytics Professional",
+                                "DeepLearning.AI ML Specialization",
+                                "Meta Front-End Developer",
+                                "Oracle Java Foundations",
+                            ]),
+                            issuer=RNG.choice(["AWS", "Coursera", "Google", "NPTEL"]),
+                            year=RNG.choice([2024, 2025, 2026]),
+                            link="https://credentials.example.com/cert",
+                        )
+                    )
+
+                # Initial ML prediction snapshot
+                prob = round(min(96.0, max(18.0, (cgpa - 5.0) * 16.0 - backlogs * 14.0 + RNG.uniform(-6, 8))), 1)
+                risk = "Low" if prob >= 70 else "Medium" if prob >= 45 else "High"
+                band = "10-16 LPA" if prob >= 80 else "6-10 LPA" if prob >= 55 else "3.5-6 LPA"
+                db.add(
+                    Prediction(
+                        student_id=u.id,
+                        probability=prob,
+                        risk_level=risk,
+                        predicted_package_band=band,
+                        factors=[
+                            {"feature": "CGPA", "impact": round((cgpa - 7.5) * 0.08, 3), "direction": "positive" if cgpa >= 7.5 else "negative"},
+                            {"feature": "Backlogs", "impact": round(-backlogs * 0.12, 3), "direction": "negative" if backlogs > 0 else "positive"},
+                            {"feature": "Skills & Projects", "impact": 0.065, "direction": "positive"},
+                        ],
+                        model_version="seed-baseline-v1",
+                    )
+                )
             db.flush()
-
-            target = role_names[i % len(role_names)]
-            st = Student(
-                user_id=u.id,
-                roll_no=f"{branch}2026{i:03d}",
-                branch=branch,
-                batch=2026,
-                cgpa=cgpa,
-                backlogs=backlogs,
-                tenth_pct=tenth,
-                twelfth_pct=twelfth,
-                phone=f"+91 98{RNG.randint(10000000, 99999999)}",
-                github_url=f"https://github.com/{fname.lower()}{i}",
-                linkedin_url=f"https://linkedin.com/in/{fname.lower()}-{lname.lower()}-{i}",
-                target_role=target,
-                about=f"Final-year {branch} undergraduate passionate about {target} and scalable problem solving.",
-            )
-            db.add(st)
-            student_objs.append(st)
-
-            # Assign 5-9 skills
-            chosen_skills = RNG.sample(skill_objs, k=RNG.randint(5, 9))
-            for sk in chosen_skills:
-                lvl = RNG.randint(2, 5) if cgpa >= 7.5 else RNG.randint(1, 4)
-                db.add(StudentSkill(student_id=u.id, skill_id=sk.id, level=lvl))
-
-            # Assign 1-3 projects
-            for p_idx in range(RNG.randint(1, 3)):
-                db.add(
-                    Project(
-                        student_id=u.id,
-                        title=f"{['Smart', 'Cloud', 'AI', 'Distributed', 'Real-Time'][p_idx % 5]} {target.split()[0]} Platform {p_idx+1}",
-                        description="Built end-to-end architecture with automated tests, REST APIs, and responsive analytics dashboard.",
-                        tech_stack=", ".join([s.name for s in chosen_skills[:3]]),
-                        link=f"https://github.com/{fname.lower()}{i}/project-{p_idx+1}",
-                    )
-                )
-
-            # Internships for ~55% of students
-            if RNG.random() < 0.55:
-                db.add(
-                    Internship(
-                        student_id=u.id,
-                        company=RNG.choice(COMPANIES_DATA)[0],
-                        role=f"{target} Intern",
-                        duration_months=RNG.choice([2, 3, 6]),
-                        description="Contributed to production sprint deliverables, API optimization, and unit test coverage.",
-                    )
-                )
-
-            # Certifications
-            if RNG.random() < 0.7:
-                db.add(
-                    Certification(
-                        student_id=u.id,
-                        title=RNG.choice([
-                            "AWS Certified Cloud Practitioner",
-                            "Google Data Analytics Professional",
-                            "DeepLearning.AI ML Specialization",
-                            "Meta Front-End Developer",
-                            "Oracle Java Foundations",
-                        ]),
-                        issuer=RNG.choice(["AWS", "Coursera", "Google", "NPTEL"]),
-                        year=RNG.choice([2024, 2025, 2026]),
-                        link="https://credentials.example.com/cert",
-                    )
-                )
-
-            # Initial ML prediction snapshot (will be refreshed once model trains)
-            prob = round(min(96.0, max(18.0, (cgpa - 5.0) * 16.0 - backlogs * 14.0 + RNG.uniform(-6, 8))), 1)
-            risk = "Low" if prob >= 70 else "Medium" if prob >= 45 else "High"
-            band = "10-16 LPA" if prob >= 80 else "6-10 LPA" if prob >= 55 else "3.5-6 LPA"
-            db.add(
-                Prediction(
-                    student_id=u.id,
-                    probability=prob,
-                    risk_level=risk,
-                    predicted_package_band=band,
-                    factors=[
-                        {"feature": "CGPA", "impact": round((cgpa - 7.5) * 0.08, 3), "direction": "positive" if cgpa >= 7.5 else "negative"},
-                        {"feature": "Backlogs", "impact": round(-backlogs * 0.12, 3), "direction": "negative" if backlogs > 0 else "positive"},
-                        {"feature": "Skills & Projects", "impact": 0.065, "direction": "positive"},
-                    ],
-                    model_version="seed-baseline-v1",
-                )
-            )
-        db.flush()
 
         # 6. Jobs (30) & Drives (12)
         job_objs = []
@@ -433,7 +449,7 @@ def seed():
             title = job_titles[j_idx % len(job_titles)]
             min_cgpa = RNG.choice([6.0, 6.5, 7.0, 7.5, 8.0])
             max_back = RNG.choice([0, 0, 1])
-            branches = ["CSE", "IT", "ECE"] if min_cgpa >= 7.0 else BRANCHES
+            branches = ["MCA", "CSE", "IT", "ECE"] if min_cgpa >= 7.0 else ["MCA"] + BRANCHES
             lpa = round(role_entry[2] + RNG.uniform(-1.5, 4.5), 1)
             job = Job(
                 company_id=comp.id,
@@ -464,13 +480,13 @@ def seed():
                 )
             )
 
-        # 7. Applications (400)
+        # 7. Applications (400) — only when demo students exist
         statuses = ["applied", "shortlisted", "interview", "selected", "rejected"]
         status_weights = [0.35, 0.25, 0.16, 0.14, 0.10]
         app_pairs = set()
         created_apps = 0
         attempts = 0
-        while created_apps < 400 and attempts < 5000:
+        while student_objs and created_apps < 400 and attempts < 5000:
             attempts += 1
             st = RNG.choice(student_objs)
             jb = RNG.choice(job_objs)

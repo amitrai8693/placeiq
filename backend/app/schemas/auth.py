@@ -38,12 +38,14 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     email: EmailStr
     otp: str = Field(..., min_length=6, max_length=12)
-    new_password: str = Field(..., min_length=10, max_length=128)
+    new_password: str = Field(..., min_length=1, max_length=128)
+    confirm_password: Optional[str] = Field(default=None, min_length=1, max_length=128)
 
 
 class AcceptInviteRequest(BaseModel):
     token: str = Field(..., min_length=16, max_length=256)
-    new_password: str = Field(..., min_length=10, max_length=128)
+    new_password: str = Field(..., min_length=1, max_length=128)
+    confirm_password: Optional[str] = Field(default=None, min_length=1, max_length=128)
 
 
 class RefreshRequest(BaseModel):

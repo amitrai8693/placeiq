@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, GraduationCap, ShieldCheck } from 'lucide-react';
-import { Badge, Button, Card, PasswordPolicyInput, evaluatePasswordPolicy } from '../components/ui';
+import { Badge, Button, Card, PasswordPolicyInput, validatePasswordSubmission } from '../components/ui';
 import { useToast } from '../context/ToastContext';
 import { apiFetch } from '../lib/api';
 
@@ -23,14 +23,12 @@ export const AcceptInvitePage: React.FC = () => {
       setErrorMsg('Invite token is missing from the link.');
       return;
     }
-    const rules = evaluatePasswordPolicy(password, { minLength: 10 });
-    const failed = rules.find((r) => !r.met);
-    if (failed) {
-      setErrorMsg(`Password rule failed: ${failed.label}`);
-      return;
-    }
-    if (password !== confirmPassword) {
-      setErrorMsg('Passwords do not match.');
+    const pwErr = validatePasswordSubmission(password, confirmPassword, {
+      minLength: 8,
+      maxLength: 64,
+    });
+    if (pwErr) {
+      setErrorMsg(pwErr);
       return;
     }
 
@@ -38,7 +36,7 @@ export const AcceptInvitePage: React.FC = () => {
     try {
       const res = await apiFetch<{ message: string }>('/auth/accept-invite', {
         method: 'POST',
-        body: JSON.stringify({ token, new_password: password }),
+        body: JSON.stringify({ token, new_password: password, confirm_password: confirmPassword }),
       });
       showToast(res.message, 'success');
       navigate('/login');
@@ -73,7 +71,7 @@ export const AcceptInvitePage: React.FC = () => {
             </span>
           </div>
 
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
             {errorMsg && (
               <div role="alert" aria-live="assertive" className="p-3 rounded-[12px] bg-[#FEE2E2] text-[#7F1D1D] nb-border text-xs font-bold">
                 {errorMsg}
@@ -84,7 +82,8 @@ export const AcceptInvitePage: React.FC = () => {
               onPasswordChange={setPassword}
               confirmPassword={confirmPassword}
               onConfirmPasswordChange={setConfirmPassword}
-              minLength={10}
+              minLength={8}
+              maxLength={64}
               label="Set Password"
             />
             <Button type="submit" loading={loading} icon={<CheckCircle2 className="w-4 h-4" />}>

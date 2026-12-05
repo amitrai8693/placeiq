@@ -1,6 +1,7 @@
 from app.models.user import (
     Invite,
     OtpCode,
+    PasswordHistory,
     SystemSetting,
     TpoProfile,
     TrustedDevice,
@@ -46,6 +47,7 @@ from app.models.platform import (
 
 __all__ = [
     "User",
+    "PasswordHistory",
     "TpoProfile",
     "Invite",
     "OtpCode",

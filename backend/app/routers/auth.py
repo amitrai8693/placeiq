@@ -16,8 +16,11 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
+    ensure_password_not_reused,
     hash_password,
     normalize_and_validate_gmail,
+    record_password_history,
+    reset_password_history,
     validate_password_policy,
     verify_password,
 )
@@ -302,15 +305,17 @@ def student_register(
     safe_display = student.display_name or user.name
     now = datetime.now(timezone.utc)
 
+    new_hash = hash_password(payload.password)
     user.name = safe_display
     user.email = clean_gmail
-    user.password_hash = hash_password(payload.password)
+    user.password_hash = new_hash
     user.role = "STUDENT"
     user.status = "ACTIVE"
     user.is_active = True
     user.is_email_verified = False
     user.password_changed_at = now
     student.profile_claimed = True
+    reset_password_history(db, user, new_hash)
 
     db.add(
         Notification(
@@ -615,6 +620,9 @@ def reset_password(
     if not user or not user.is_active or user.status == "DISABLED":
         raise AppError(400, "INVALID_OTP", "Invalid or expired code.")
 
+    if payload.confirm_password is not None and payload.new_password != payload.confirm_password:
+        raise AppError(400, "PASSWORD_MISMATCH", "Passwords do not match.")
+
     roll_no = user.student.roll_no if (user.role == "STUDENT" and user.student) else ""
     validate_password_policy(
         payload.new_password,
@@ -624,10 +632,21 @@ def reset_password(
         roll_no=roll_no,
     )
 
-    verify_latest_otp_for_user(db, user, "reset_password", payload.otp.strip(), ip_address=ip)
+    otp_row = verify_latest_otp_for_user(
+        db,
+        user,
+        "reset_password",
+        payload.otp.strip(),
+        ip_address=ip,
+        consume=False,
+    )
+    ensure_password_not_reused(db, user, payload.new_password)
 
     now = datetime.now(timezone.utc)
-    user.password_hash = hash_password(payload.new_password)
+    otp_row.consumed_at = now
+    new_hash = hash_password(payload.new_password)
+    record_password_history(db, user, new_hash)
+    user.password_hash = new_hash
     user.password_changed_at = now
     user.token_version = (user.token_version or 1) + 1
 
@@ -676,6 +695,9 @@ def accept_invite(
     if not user:
         raise AppError(400, "INVALID_INVITE", "Invited account not found.")
 
+    if payload.confirm_password is not None and payload.new_password != payload.confirm_password:
+        raise AppError(400, "PASSWORD_MISMATCH", "Passwords do not match.")
+
     validate_password_policy(
         payload.new_password,
         role=user.role,
@@ -683,13 +705,15 @@ def accept_invite(
         email=user.email or inv.email,
     )
 
-    user.password_hash = hash_password(payload.new_password)
+    new_hash = hash_password(payload.new_password)
+    user.password_hash = new_hash
     user.status = "ACTIVE"
     user.is_active = True
     user.is_email_verified = True
     user.email_verified_at = now
     user.password_changed_at = now
     inv.used_at = now
+    reset_password_history(db, user, new_hash)
 
     db.add(
         AuditLog(

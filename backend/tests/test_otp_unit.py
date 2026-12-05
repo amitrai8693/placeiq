@@ -14,17 +14,18 @@ if BACKEND_DIR not in sys.path:
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from app.core.common_passwords import get_common_passwords  # noqa: E402
 from app.core.config import Settings  # noqa: E402
 from app.core.database import Base  # noqa: E402
 from app.core.errors import AppError  # noqa: E402
 from app.core.security import (  # noqa: E402
+    ensure_password_not_reused,
     hash_password,
     normalize_and_validate_gmail,
+    record_password_history,
     validate_password_policy,
 )
 from app.models.platform import AuditLog  # noqa: E402
-from app.models.user import OtpCode, User  # noqa: E402
+from app.models.user import OtpCode, PasswordHistory, User  # noqa: E402
 from app.services.email_service import (  # noqa: E402
     ConsoleEmailProvider,
     EmailProvider,
@@ -111,41 +112,65 @@ def test_gmail_only_validation_and_masking():
     assert mask_email("amit.rai@gmail.com") == "a***@gmail.com"
 
 
-def test_password_policy_every_rule_and_10k_blocklist():
-    assert len(get_common_passwords()) >= 10000
+def test_password_policy_every_rule_and_last_2_history(unit_db):
+    # Valid 8-char (no special char required) and 64-char passwords pass
+    validate_password_policy("Alpha123", role="STUDENT", email="aarav@gmail.com")
+    validate_password_policy("A" + "b" * 62 + "9", role="ADMIN", email="rootadm@gmail.com")
 
-    # Valid Student (10+ chars) and Admin (12+ chars)
-    validate_password_policy("Valkyrie$99Grid", role="STUDENT", name="Aarav Sharma", email="aarav@gmail.com", roll_no="185")
-    validate_password_policy("Orbital#Shield$88", role="ADMIN", name="Root Admin", email="rootadm@gmail.com")
-
-    # Min length checks
+    # Min 8 & max 64 length checks
     with pytest.raises(AppError):
-        validate_password_policy("Short@9Aa", role="STUDENT")  # 9 chars
+        validate_password_policy("Short1A", role="STUDENT")  # 7 chars
     with pytest.raises(AppError):
-        validate_password_policy("TenChar!9Aa", role="ADMIN")  # 11 chars (<12)
+        validate_password_policy("A" + "b" * 63 + "9", role="STUDENT")  # 65 chars
 
-    # Missing upper, lower, digit, special, or containing space
+    # Missing upper, lower, digit, or containing space
     for bad in (
-        "lowercase$99grid",
-        "UPPERCASE$99GRID",
-        "NoDigitsHere$Grid",
-        "NoSpecialChar99Ab",
-        "Has Space$99Grid",
+        "lowercase99",
+        "UPPERCASE99",
+        "NoDigitsHereAb",
+        "Has Space99Ab",
     ):
         with pytest.raises(AppError):
             validate_password_policy(bad, role="STUDENT")
 
-    # Contains name, email local part, or roll_no
+    # Must not contain email address or email username
     with pytest.raises(AppError):
-        validate_password_policy("Aarav$99GridX!", role="STUDENT", name="Aarav Sharma", email="x@gmail.com", roll_no="185")
+        validate_password_policy("Myxuser99Ab", role="STUDENT", email="xuser99@gmail.com")
     with pytest.raises(AppError):
-        validate_password_policy("Myroll185$Grid!", role="STUDENT", name="Test User", email="x@gmail.com", roll_no="185")
-    with pytest.raises(AppError):
-        validate_password_policy("Myxuser99$Grid!", role="STUDENT", name="Test User", email="xuser99@gmail.com", roll_no="185")
+        validate_password_policy("A1xuser99@gmail.com", role="STUDENT", email="xuser99@gmail.com")
 
-    # Common password blocklist rejection
-    with pytest.raises(AppError):
-        validate_password_policy("Password@123", role="STUDENT")
+    # Password history: keep latest 2 bcrypt hashes & block reuse of last 2 passwords
+    db, user, _admin, _ls = unit_db
+    p1 = "Valkyrie$99Grid!"  # existing password_hash created in fixture (no history row yet)
+    with pytest.raises(AppError) as reuse_existing:
+        ensure_password_not_reused(db, user, p1)
+    assert reuse_existing.value.message == "You cannot reuse your last 2 passwords. Please choose a different password."
+
+    p2 = "SecondPass88"
+    h2 = hash_password(p2)
+    record_password_history(db, user, h2)
+    user.password_hash = h2
+    db.commit()
+
+    # Now both p1 and p2 are blocked (2 rows stored)
+    assert db.query(PasswordHistory).filter(PasswordHistory.user_id == user.id).count() == 2
+    for prev_pw in (p1, p2):
+        with pytest.raises(AppError) as err:
+            ensure_password_not_reused(db, user, prev_pw)
+        assert err.value.message == "You cannot reuse your last 2 passwords. Please choose a different password."
+
+    # Update to p3 -> only [p3, p2] remain, so p1 becomes allowed again
+    p3 = "ThirdPass99"
+    h3 = hash_password(p3)
+    record_password_history(db, user, h3)
+    user.password_hash = h3
+    db.commit()
+
+    assert db.query(PasswordHistory).filter(PasswordHistory.user_id == user.id).count() == 2
+    ensure_password_not_reused(db, user, p1)  # allowed now
+    for blocked_pw in (p2, p3):
+        with pytest.raises(AppError):
+            ensure_password_not_reused(db, user, blocked_pw)
 
 
 def test_otp_hmac_generation_and_email_templates(monkeypatch):

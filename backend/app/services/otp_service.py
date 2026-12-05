@@ -294,6 +294,7 @@ def verify_latest_otp_for_user(
     purpose: str,
     code: str,
     ip_address: str = "",
+    consume: bool = True,
 ) -> OtpCode:
     now = datetime.now(timezone.utc)
     if is_user_locked(user, now):
@@ -343,7 +344,8 @@ def verify_latest_otp_for_user(
         db.commit()
         raise AppError(400, "INVALID_OTP", "Invalid or expired code.")
 
-    otp_row.consumed_at = now
+    if consume:
+        otp_row.consumed_at = now
     reset_failed_security_attempts(user)
     db.commit()
     return otp_row

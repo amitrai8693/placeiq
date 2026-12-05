@@ -96,21 +96,30 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
 
   it('renders live PasswordPolicyInput checklist and strength meter', () => {
     const PwHarness = () => {
-      const [pw, setPw] = useState('Valkyrie$99Grid!');
-      const [cpw, setCpw] = useState('Valkyrie$99Grid!');
+      const [pw, setPw] = useState('Alpha123');
+      const [cpw, setCpw] = useState('Alpha123');
       return (
         <PasswordPolicyInput
           password={pw}
           onPasswordChange={setPw}
           confirmPassword={cpw}
           onConfirmPasswordChange={setCpw}
-          userName="Amit Rai"
           userEmail="amit@gmail.com"
-          userRollNo="185"
         />
       );
     };
     render(<PwHarness />);
+    expect(screen.getByText('Minimum 8 characters')).toBeInTheDocument();
+    expect(screen.getByText('One uppercase letter')).toBeInTheDocument();
+    expect(screen.getByText('One lowercase letter')).toBeInTheDocument();
+    expect(screen.getByText('One number')).toBeInTheDocument();
+    expect(screen.getByText('No spaces')).toBeInTheDocument();
+    expect(screen.getByText('Special character (optional)')).toBeInTheDocument();
+    expect(screen.getByText('Good')).toBeInTheDocument();
+
+    const input = screen.getByLabelText('Password');
+    fireEvent.change(input, { target: { value: 'Alpha123!@' } });
     expect(screen.getByText('Strong')).toBeInTheDocument();
+    expect(screen.getByText('Passwords do not match.')).toBeInTheDocument();
   });
 });

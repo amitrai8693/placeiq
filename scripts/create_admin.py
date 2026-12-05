@@ -15,6 +15,7 @@ from app.core.errors import AppError  # noqa: E402
 from app.core.security import (  # noqa: E402
     hash_password,
     normalize_and_validate_gmail,
+    reset_password_history,
     validate_password_policy,
 )
 from app.models import AuditLog, User  # noqa: E402
@@ -67,6 +68,7 @@ def create_admin_account(
         )
         db.add(adm)
         db.flush()
+        reset_password_history(db, adm, adm.password_hash)
         db.add(
             AuditLog(
                 actor_user_id=adm.id,

@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { GraduationCap, ShieldCheck, UserPlus } from 'lucide-react';
-import { Badge, Button, Card, Input, PasswordPolicyInput, Select, evaluatePasswordPolicy } from '../components/ui';
+import { Badge, Button, Card, Input, PasswordPolicyInput, Select, validatePasswordSubmission } from '../components/ui';
 import { useToast } from '../context/ToastContext';
 import { apiFetch } from '../lib/api';
 
@@ -30,9 +30,22 @@ export const RegisterPage: React.FC = () => {
     batch?: string;
     email?: string;
   }>({});
+  const alertRef = useRef<HTMLDivElement | null>(null);
 
   const { showToast } = useToast();
   const navigate = useNavigate();
+
+  const reportError = (
+    msg: string,
+    fields: { name?: string; rollNo?: string; batch?: string; email?: string } = {}
+  ) => {
+    setFieldErrors(fields);
+    setErrorMsg(msg);
+    showToast(msg, 'error');
+    requestAnimationFrame(() => {
+      alertRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,42 +57,32 @@ export const RegisterPage: React.FC = () => {
     const cleanEmail = email.trim().toLowerCase();
 
     if (cleanName.length < 2) {
-      const msg = 'Please enter your full name (at least 2 characters).';
-      setFieldErrors({ name: msg });
-      setErrorMsg(msg);
+      reportError('Please enter your full name (at least 2 characters).', {
+        name: 'Please enter your full name (at least 2 characters).',
+      });
       return;
     }
     if (!cleanRoll) {
-      const msg = 'Please enter your roll number.';
-      setFieldErrors({ rollNo: msg });
-      setErrorMsg(msg);
+      reportError('Please enter your roll number.', { rollNo: 'Please enter your roll number.' });
       return;
     }
     if (!isValidEmailFormat(cleanEmail)) {
       const msg = 'Please enter a valid email address (for example: yourname@gmail.com).';
-      setFieldErrors({ email: msg });
-      setErrorMsg(msg);
+      reportError(msg, { email: msg });
       return;
     }
     if (!isValidGmail(cleanEmail)) {
       const msg = 'Only @gmail.com email addresses are allowed for registration.';
-      setFieldErrors({ email: msg });
-      setErrorMsg(msg);
+      reportError(msg, { email: msg });
       return;
     }
-    const rules = evaluatePasswordPolicy(password, {
-      minLength: 10,
-      userName: cleanName,
+    const pwErr = validatePasswordSubmission(password, confirmPassword, {
+      minLength: 8,
+      maxLength: 64,
       userEmail: cleanEmail,
-      userRollNo: cleanRoll,
     });
-    const failedRule = rules.find((r) => !r.met);
-    if (failedRule) {
-      setErrorMsg(`Password policy failed: ${failedRule.label}`);
-      return;
-    }
-    if (password !== confirmPassword) {
-      setErrorMsg('Passwords do not match.');
+    if (pwErr) {
+      reportError(pwErr);
       return;
     }
 
@@ -103,19 +106,19 @@ export const RegisterPage: React.FC = () => {
       const msg =
         apiErr?.message || 'Registration failed. Please verify your details and try again.';
       const code = apiErr?.code || '';
+      const nextFields: { rollNo?: string; batch?: string; email?: string } = {};
       if (code === 'ROLL_NOT_FOUND' || code === 'ROLL_ALREADY_CLAIMED' || code === 'STUDENT_INACTIVE') {
-        setFieldErrors({ rollNo: msg });
+        nextFields.rollNo = msg;
       } else if (code === 'BATCH_MISMATCH' || code === 'INVALID_BATCH') {
-        setFieldErrors({ batch: msg });
+        nextFields.batch = msg;
       } else if (
         code === 'EMAIL_ALREADY_REGISTERED' ||
         code === 'INVALID_EMAIL' ||
         code === 'EMAIL_DOMAIN_NOT_ALLOWED'
       ) {
-        setFieldErrors({ email: msg });
+        nextFields.email = msg;
       }
-      setErrorMsg(msg);
-      showToast(msg, 'error');
+      reportError(msg, nextFields);
     } finally {
       setLoading(false);
     }
@@ -150,6 +153,7 @@ export const RegisterPage: React.FC = () => {
           <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
             {errorMsg && (
               <div
+                ref={alertRef}
                 role="alert"
                 aria-live="assertive"
                 className="p-3 rounded-[12px] bg-[#FEE2E2] text-[#7F1D1D] nb-border text-xs font-bold"
@@ -201,11 +205,18 @@ export const RegisterPage: React.FC = () => {
               onPasswordChange={setPassword}
               confirmPassword={confirmPassword}
               onConfirmPasswordChange={setConfirmPassword}
-              minLength={10}
+              minLength={8}
+              maxLength={64}
               userName={name}
               userEmail={email}
               userRollNo={rollNo}
             />
+
+            {errorMsg && (
+              <p className="text-xs font-bold text-[#991B1B] bg-[#FEE2E2] px-3 py-2 rounded-[10px] nb-border">
+                {errorMsg}
+              </p>
+            )}
 
             <Button type="submit" loading={loading} icon={<UserPlus className="w-4 h-4" />}>
               Claim Account &amp; Continue

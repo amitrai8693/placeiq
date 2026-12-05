@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Download, KeyRound, Moon, Sun, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Card, Input, PasswordPolicyInput } from '../../components/ui';
+import { Button, Card, Input, PasswordPolicyInput, validatePasswordSubmission } from '../../components/ui';
 import { useAccessibility } from '../../context/AccessibilityContext';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -18,24 +18,42 @@ export const SettingsPage: React.FC = () => {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [pwError, setPwError] = useState<string | null>(null);
 
   const pwMut = useMutation({
     mutationFn: () => {
-      if (newPassword !== confirmNewPassword) {
-        throw new Error('New passwords do not match.');
+      setPwError(null);
+      if (!currentPassword) {
+        throw new Error('Please enter your current password.');
+      }
+      const pwErr = validatePasswordSubmission(newPassword, confirmNewPassword, {
+        minLength: 8,
+        maxLength: 64,
+        userEmail: user?.email || '',
+      });
+      if (pwErr) {
+        throw new Error(pwErr);
       }
       return apiFetch('/common/change-password', {
         method: 'POST',
-        body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+          confirm_password: confirmNewPassword,
+        }),
       });
     },
     onSuccess: () => {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
+      setPwError(null);
       showToast('Password updated!', 'success');
     },
-    onError: (err: Error) => showToast(err.message, 'error'),
+    onError: (err: Error) => {
+      setPwError(err.message);
+      showToast(err.message, 'error');
+    },
   });
 
   const exportJson = async () => {
@@ -104,8 +122,14 @@ export const SettingsPage: React.FC = () => {
             e.preventDefault();
             pwMut.mutate();
           }}
+          noValidate
           className="flex flex-col gap-3 max-w-md"
         >
+          {pwError && (
+            <div role="alert" aria-live="assertive" className="p-3 rounded-[12px] bg-[#FEE2E2] text-[#7F1D1D] nb-border text-xs font-bold">
+              {pwError}
+            </div>
+          )}
           <Input
             label="Current Password"
             type="password"
@@ -118,7 +142,8 @@ export const SettingsPage: React.FC = () => {
             onPasswordChange={setNewPassword}
             confirmPassword={confirmNewPassword}
             onConfirmPasswordChange={setConfirmNewPassword}
-            minLength={user?.role === 'ADMIN' ? 12 : 10}
+            minLength={8}
+            maxLength={64}
             userName={user?.name || ''}
             userEmail={user?.email || ''}
             label="New Password"

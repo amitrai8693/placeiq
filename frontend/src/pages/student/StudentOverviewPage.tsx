@@ -24,7 +24,7 @@ export const StudentOverviewPage: React.FC = () => {
 
   const { data: announcements = [] } = useQuery<Array<{ id: number; title: string; body: string; category: string }>>({
     queryKey: ['announcements'],
-    queryFn: () => apiFetch('/admin/announcements'),
+    queryFn: () => apiFetch('/tpo/announcements'),
   });
 
   if (pLoad || !profile) return <Skeleton className="h-96 w-full" />;

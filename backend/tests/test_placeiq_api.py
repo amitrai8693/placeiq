@@ -181,10 +181,10 @@ def test_admin_creates_tpo_invite_flow_and_import_sample_roster(client: TestClie
     assert m_tok is not None
     invite_token = m_tok.group(1)
 
-    # Weak/personal password rejected on accept-invite
+    # Weak/email-containing password rejected on accept-invite
     bad_pw = client.post(
         "/api/v1/auth/accept-invite",
-        json={"token": invite_token, "new_password": "Meera#99Grid!"},
+        json={"token": invite_token, "new_password": "campus.tpo99Ab"},
     )
     assert bad_pw.status_code == 400
 
@@ -569,7 +569,7 @@ def test_student_registration_success_and_all_failure_cases(client: TestClient):
     assert non_gmail.status_code == 400
     assert non_gmail.json()["code"] == "EMAIL_DOMAIN_NOT_ALLOWED"
 
-    # 2. Weak password (< 10 chars) returns clean 400 WEAK_PASSWORD (not 422)
+    # 2. Weak password (< 8 chars) returns clean 400 WEAK_PASSWORD (not 422)
     weak_pw = client.post(
         "/api/v1/auth/student/register",
         json={
@@ -583,7 +583,7 @@ def test_student_registration_success_and_all_failure_cases(client: TestClient):
     )
     assert weak_pw.status_code == 400
     assert weak_pw.json()["code"] == "WEAK_PASSWORD"
-    assert "at least 10 characters" in weak_pw.json()["message"]
+    assert "at least 8 characters" in weak_pw.json()["message"]
 
     # 3. Wrong roll number returns 404 ROLL_NOT_FOUND
     wrong_roll = client.post(
@@ -645,3 +645,76 @@ def test_student_registration_success_and_all_failure_cases(client: TestClient):
     )
     assert dup_gmail.status_code == 409
     assert dup_gmail.json()["code"] == "EMAIL_ALREADY_REGISTERED"
+
+
+def test_password_policy_and_last_2_history_across_change_and_reset(client: TestClient):
+    """Verify 8-64 policy (special optional) and last-2 password reuse prevention end-to-end."""
+    from app.models import PasswordHistory
+
+    p1 = "Alpha123"  # 8 chars, NO special character -> allowed
+    email = "s1004.hist@gmail.com"
+    tok = claim_roster_student(client, name="Hist Student", roll_no="1004", batch="A", email=email, password=p1)
+
+    # Confirm mismatch rejected on change-password
+    mismatch = client.post(
+        "/api/v1/common/change-password",
+        headers=auth_header(tok),
+        json={"current_password": p1, "new_password": "BetaPass22", "confirm_password": "OtherPass22"},
+    )
+    assert mismatch.status_code == 400
+    assert mismatch.json()["code"] == "PASSWORD_MISMATCH"
+
+    # Cannot reuse current password p1
+    reuse_p1 = client.post(
+        "/api/v1/common/change-password",
+        headers=auth_header(tok),
+        json={"current_password": p1, "new_password": p1, "confirm_password": p1},
+    )
+    assert reuse_p1.status_code == 400
+    assert reuse_p1.json()["message"] == "You cannot reuse your last 2 passwords. Please choose a different password."
+
+    # Change p1 -> p2
+    p2 = "BetaPass22"
+    ch2 = client.post(
+        "/api/v1/common/change-password",
+        headers=auth_header(tok),
+        json={"current_password": p1, "new_password": p2, "confirm_password": p2},
+    )
+    assert ch2.status_code == 200, ch2.text
+
+    # Reset password flow: request OTP, verify neither p1 nor p2 can be reused
+    assert client.post("/api/v1/auth/forgot-password", json={"email": email}).status_code == 200
+    otp_code = read_latest_otp(client, email)
+    for blocked in (p1, p2):
+        r_block = client.post(
+            "/api/v1/auth/reset-password",
+            json={"email": email, "otp": otp_code, "new_password": blocked, "confirm_password": blocked},
+        )
+        assert r_block.status_code == 400
+        assert r_block.json()["message"] == "You cannot reuse your last 2 passwords. Please choose a different password."
+
+    # Reset p2 -> p3 succeeds (using valid OTP)
+    p3 = "GammaPass33"
+    r_ok = client.post(
+        "/api/v1/auth/reset-password",
+        json={"email": email, "otp": otp_code, "new_password": p3, "confirm_password": p3},
+    )
+    assert r_ok.status_code == 200, r_ok.text
+
+    # Only latest 2 hashes remain in password_history, and p1 is now accepted on change-password
+    tok3, _ = login_2step(client, email, p3, "STUDENT")
+    db = SessionLocal()
+    try:
+        from app.models import User
+
+        uid = db.query(User).filter(User.email == email).first().id
+        assert db.query(PasswordHistory).filter(PasswordHistory.user_id == uid).count() == 2
+    finally:
+        db.close()
+
+    reuse_p1_after = client.post(
+        "/api/v1/common/change-password",
+        headers=auth_header(tok3),
+        json={"current_password": p3, "new_password": p1, "confirm_password": p1},
+    )
+    assert reuse_p1_after.status_code == 200, reuse_p1_after.text

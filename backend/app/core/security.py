@@ -1,9 +1,9 @@
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import bcrypt
 import jwt
-from app.core.common_passwords import get_common_passwords
+from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import AppError
 
@@ -11,6 +11,8 @@ from app.core.errors import AppError
 DUMMY_PASSWORD_HASH = bcrypt.hashpw(b"placeiq-dummy-constant-timing", bcrypt.gensalt(rounds=12)).decode("utf-8")
 
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+MAX_PASSWORD_HISTORY = 2
+PASSWORD_REUSE_MESSAGE = "You cannot reuse your last 2 passwords. Please choose a different password."
 
 
 def normalize_and_validate_gmail(raw_email: str) -> str:
@@ -35,51 +37,105 @@ def validate_password_policy(
     roll_no: str = "",
 ) -> None:
     """
-    Enforce password complexity & anti-dictionary policy:
-    - Min 10 chars (ADMIN: 12)
-    - Uppercase, lowercase, digit, special character
-    - No whitespace/spaces
-    - Must not contain user name tokens, email username, or roll_no
-    - Must not be in top-10,000 common-password blocklist
+    Enforce password policy uniformly across registration, password change, and password reset:
+    - Minimum 8 characters, maximum 64 characters
+    - At least 1 uppercase letter (A-Z)
+    - At least 1 lowercase letter (a-z)
+    - At least 1 number (0-9)
+    - Special characters are OPTIONAL
+    - Spaces are not allowed
+    - Must not contain the user's email address
     """
-    role_upper = (role or "STUDENT").strip().upper()
-    min_len = 12 if role_upper == "ADMIN" else 10
+    _ = (role, name, roll_no)
 
-    if not password or len(password) < min_len:
+    if not password or len(password) < 8:
         raise AppError(
             400,
             "WEAK_PASSWORD",
-            f"Password must be at least {min_len} characters long.",
+            "Password must be at least 8 characters long.",
         )
-    if len(password) > 128:
-        raise AppError(400, "WEAK_PASSWORD", "Password must be at most 128 characters long.")
+    if len(password) > 64:
+        raise AppError(400, "WEAK_PASSWORD", "Password must be at most 64 characters long.")
     if any(ch.isspace() for ch in password):
         raise AppError(400, "WEAK_PASSWORD", "Password must not contain spaces.")
     if not re.search(r"[A-Z]", password):
-        raise AppError(400, "WEAK_PASSWORD", "Password must include at least one uppercase letter.")
+        raise AppError(400, "WEAK_PASSWORD", "Password must include at least one uppercase letter (A-Z).")
     if not re.search(r"[a-z]", password):
-        raise AppError(400, "WEAK_PASSWORD", "Password must include at least one lowercase letter.")
+        raise AppError(400, "WEAK_PASSWORD", "Password must include at least one lowercase letter (a-z).")
     if not re.search(r"[0-9]", password):
-        raise AppError(400, "WEAK_PASSWORD", "Password must include at least one number.")
-    if not re.search(r"[^A-Za-z0-9\s]", password):
-        raise AppError(400, "WEAK_PASSWORD", "Password must include at least one special character.")
+        raise AppError(400, "WEAK_PASSWORD", "Password must include at least one number (0-9).")
 
     pw_lower = password.lower()
-
-    # Check user's name parts, email local part, and roll number
-    if name:
-        for tok in re.split(r"[^a-zA-Z0-9]+", name):
-            if len(tok) >= 3 and tok.lower() in pw_lower:
-                raise AppError(400, "WEAK_PASSWORD", "Password must not contain your name.")
-    if email and "@" in email:
-        local = email.split("@", 1)[0].strip().lower()
+    clean_email = (email or "").strip().lower()
+    if clean_email:
+        if clean_email in pw_lower:
+            raise AppError(400, "WEAK_PASSWORD", "Password must not contain your email address.")
+        local = clean_email.split("@", 1)[0].strip() if "@" in clean_email else ""
         if len(local) >= 3 and local in pw_lower:
-            raise AppError(400, "WEAK_PASSWORD", "Password must not contain your email username.")
-    if roll_no and len(roll_no.strip()) >= 2 and roll_no.strip().lower() in pw_lower:
-        raise AppError(400, "WEAK_PASSWORD", "Password must not contain your roll number.")
+            raise AppError(400, "WEAK_PASSWORD", "Password must not contain your email address.")
 
-    if pw_lower in get_common_passwords():
-        raise AppError(400, "WEAK_PASSWORD", "This password is too common. Please choose a stronger one.")
+
+def ensure_password_not_reused(db: Session, user: Any, new_password: str) -> None:
+    """Reject new_password if it matches either of the user's last 2 password hashes."""
+    from app.models.user import PasswordHistory
+
+    rows = (
+        db.query(PasswordHistory)
+        .filter(PasswordHistory.user_id == user.id)
+        .order_by(PasswordHistory.created_at.desc(), PasswordHistory.id.desc())
+        .limit(MAX_PASSWORD_HISTORY)
+        .all()
+    )
+    hashes_to_check: List[str] = [r.password_hash for r in rows]
+
+    # Backward compatibility for existing accounts created before password_history existed
+    current_hash = getattr(user, "password_hash", "") or ""
+    if len(hashes_to_check) < MAX_PASSWORD_HISTORY and current_hash.startswith("$2"):
+        if current_hash not in hashes_to_check:
+            hashes_to_check.append(current_hash)
+
+    for prev_hash in hashes_to_check[:MAX_PASSWORD_HISTORY]:
+        if verify_password(new_password, prev_hash):
+            raise AppError(400, "PASSWORD_REUSED", PASSWORD_REUSE_MESSAGE)
+
+
+def record_password_history(db: Session, user: Any, new_password_hash: str) -> None:
+    """Append the latest password hash and retain only the 2 most recent hashes."""
+    from app.models.user import PasswordHistory
+
+    existing = (
+        db.query(PasswordHistory)
+        .filter(PasswordHistory.user_id == user.id)
+        .order_by(PasswordHistory.created_at.desc(), PasswordHistory.id.desc())
+        .all()
+    )
+    # Seed prior password hash for pre-migration accounts on their first change/reset
+    current_hash = getattr(user, "password_hash", "") or ""
+    if not existing and current_hash.startswith("$2") and current_hash != new_password_hash:
+        db.add(PasswordHistory(user_id=user.id, password_hash=current_hash))
+        db.flush()
+
+    db.add(PasswordHistory(user_id=user.id, password_hash=new_password_hash))
+    db.flush()
+
+    all_rows = (
+        db.query(PasswordHistory)
+        .filter(PasswordHistory.user_id == user.id)
+        .order_by(PasswordHistory.created_at.desc(), PasswordHistory.id.desc())
+        .all()
+    )
+    for stale in all_rows[MAX_PASSWORD_HISTORY:]:
+        db.delete(stale)
+
+
+def reset_password_history(db: Session, user: Any, new_password_hash: str = "") -> None:
+    """Clear password history for a user and optionally record their initial hash."""
+    from app.models.user import PasswordHistory
+
+    db.query(PasswordHistory).filter(PasswordHistory.user_id == user.id).delete()
+    if new_password_hash:
+        db.add(PasswordHistory(user_id=user.id, password_hash=new_password_hash))
+        db.flush()
 
 
 def hash_password(password: str) -> str:

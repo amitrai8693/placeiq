@@ -1,4 +1,6 @@
 from collections import Counter
+from datetime import datetime, timezone
+from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -6,7 +8,13 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.errors import AppError
-from app.core.security import hash_password, validate_password_policy, verify_password
+from app.core.security import (
+    ensure_password_not_reused,
+    hash_password,
+    record_password_history,
+    validate_password_policy,
+    verify_password,
+)
 from app.models.platform import AlumniStory, Notification
 from app.models.recruitment import Company, Job
 from app.models.student import Student
@@ -18,7 +26,8 @@ router = APIRouter(prefix="/common", tags=["common"])
 
 class PasswordChangeRequest(BaseModel):
     current_password: str
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: str = Field(..., min_length=1, max_length=128)
+    confirm_password: Optional[str] = Field(default=None, min_length=1, max_length=128)
 
 
 @router.get("/notifications")
@@ -167,13 +176,19 @@ def change_password(
 ):
     if not verify_password(payload.current_password, current_user.password_hash):
         raise AppError(400, "INVALID_PASSWORD", "Current password is incorrect")
+    if payload.confirm_password is not None and payload.new_password != payload.confirm_password:
+        raise AppError(400, "PASSWORD_MISMATCH", "Passwords do not match.")
     validate_password_policy(
         payload.new_password,
         role=current_user.role,
         name=current_user.name,
         email=current_user.email or "",
     )
-    current_user.password_hash = hash_password(payload.new_password)
+    ensure_password_not_reused(db, current_user, payload.new_password)
+    new_hash = hash_password(payload.new_password)
+    record_password_history(db, current_user, new_hash)
+    current_user.password_hash = new_hash
+    current_user.password_changed_at = datetime.now(timezone.utc)
     current_user.token_version = (current_user.token_version or 1) + 1
     db.commit()
     return {"message": "Password updated successfully"}

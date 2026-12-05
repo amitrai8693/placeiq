@@ -12,7 +12,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import { Badge, Button, Card, Input, Modal, OtpInput, PasswordPolicyInput } from '../components/ui';
+import { Badge, Button, Card, Input, Modal, OtpInput, PasswordPolicyInput, validatePasswordSubmission } from '../components/ui';
 import { AuthUser, useAuth, UserRole } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { ApiError, apiFetch } from '../lib/api';
@@ -251,8 +251,13 @@ export const LoginPage: React.FC = () => {
   const handleResetPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setForgotStatus(null);
-    if (resetPassword !== resetConfirm) {
-      setForgotStatus('Passwords do not match.');
+    const pwErr = validatePasswordSubmission(resetPassword, resetConfirm, {
+      minLength: 8,
+      maxLength: 64,
+      userEmail: forgotEmail,
+    });
+    if (pwErr) {
+      setForgotStatus(pwErr);
       return;
     }
     setForgotLoading(true);
@@ -263,6 +268,7 @@ export const LoginPage: React.FC = () => {
           email: forgotEmail.trim().toLowerCase(),
           otp: resetOtp,
           new_password: resetPassword,
+          confirm_password: resetConfirm,
         }),
       });
       showToast(res.message, 'success');
@@ -508,7 +514,7 @@ export const LoginPage: React.FC = () => {
             </Button>
           </form>
         ) : (
-          <form onSubmit={handleResetPasswordSubmit} className="flex flex-col gap-4">
+          <form onSubmit={handleResetPasswordSubmit} noValidate className="flex flex-col gap-4">
             {forgotStatus && (
               <div role="alert" aria-live="polite" className="p-3 rounded-[12px] bg-surface-warm nb-border text-xs font-bold">
                 {forgotStatus}
@@ -520,7 +526,8 @@ export const LoginPage: React.FC = () => {
               onPasswordChange={setResetPassword}
               confirmPassword={resetConfirm}
               onConfirmPasswordChange={setResetConfirm}
-              minLength={roleTab === 'ADMIN' ? 12 : 10}
+              minLength={8}
+              maxLength={64}
               userEmail={forgotEmail}
               label="New Password"
             />

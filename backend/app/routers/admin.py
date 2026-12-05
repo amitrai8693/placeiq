@@ -16,6 +16,7 @@ from app.core.errors import AppError
 from app.core.security import (
     hash_password,
     normalize_and_validate_gmail,
+    reset_password_history,
     verify_password,
 )
 from app.models.platform import AuditLog, EmailLog
@@ -545,6 +546,7 @@ def unlink_student_roll(
     usr.email_verified_at = None
     usr.password_hash = hash_password(secrets.token_urlsafe(24) + "!A1a")
     usr.name = st.display_name or usr.name
+    reset_password_history(db, usr, "")
 
     db.add(
         AuditLog(

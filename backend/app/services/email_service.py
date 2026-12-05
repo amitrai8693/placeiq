@@ -219,7 +219,7 @@ class BrevoEmailProvider(EmailProvider):
             timeout=10.0,
         )
         if resp.status_code >= 400:
-            raise RuntimeError(f"Brevo API error {resp.status_code}")
+            raise RuntimeError(f"Brevo API error {resp.status_code}: {resp.text[:160]}")
 
 
 class ConsoleEmailProvider(EmailProvider):
@@ -284,7 +284,7 @@ def deliver_email_with_retries(
             succeeded = True
             break
         except Exception as exc:
-            last_err = type(exc).__name__
+            last_err = f"{type(exc).__name__}: {str(exc)}"[:240]
             if attempt <= len(backoff_seconds) and prov.name in ("resend", "brevo"):
                 time.sleep(backoff_seconds[attempt - 1])
 

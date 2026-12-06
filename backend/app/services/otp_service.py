@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
@@ -204,7 +205,7 @@ def create_and_send_otp(
     if session_factory is not None:
         kwargs["session_factory"] = session_factory
 
-    if background_tasks is not None:
+    if background_tasks is not None and not (os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV")):
         background_tasks.add_task(deliver_email_with_retries, **kwargs)
     else:
         deliver_email_with_retries(**kwargs)

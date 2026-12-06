@@ -70,6 +70,14 @@ _RATE_WINDOW_SEC = 900
 
 
 def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first[:64]
+    real_ip = (request.headers.get("x-real-ip") or "").strip()
+    if real_ip:
+        return real_ip[:64]
     return (request.client.host if request.client else "") or "unknown"
 
 

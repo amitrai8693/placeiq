@@ -1,4 +1,9 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
+const DEFAULT_API_BASE =
+  typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname)
+    ? '/api/v1'
+    : 'http://localhost:8000/api/v1';
+
+const API_BASE = import.meta.env.VITE_API_URL || DEFAULT_API_BASE;
 
 export interface ApiErrorShape {
   code: string;

@@ -5,6 +5,19 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
+def _default_ml_model_dir() -> str:
+    packaged = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "ml_artifacts"))
+    if os.path.isdir(packaged):
+        return packaged
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml", "artifacts"))
+
+
+def _default_upload_dir() -> str:
+    if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"):
+        return "/tmp/placeiq_uploads"
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploads"))
+
+
 class Settings(BaseSettings):
     APP_NAME: str = "PlaceIQ"
     ENV: str = ""
@@ -47,12 +60,26 @@ class Settings(BaseSettings):
     GEMINI_MAX_OUTPUT_TOKENS: int = 2048
     GEMINI_VOICE_MAX_SESSION_SECONDS: int = 600
 
-    ML_MODEL_DIR: str = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "..", "..", "ml", "artifacts")
-    )
-    UPLOAD_DIR: str = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "..", "uploads")
-    )
+    ML_MODEL_DIR: str = _default_ml_model_dir()
+    UPLOAD_DIR: str = _default_upload_dir()
+
+    @property
+    def effective_database_url(self) -> str:
+        raw = (self.DATABASE_URL or "").strip()
+        if not raw or raw == "sqlite:///./placeiq.db":
+            env_pg = (
+                os.environ.get("DATABASE_URL")
+                or os.environ.get("DATABASE_URL_POOLED")
+                or os.environ.get("POSTGRES_URL")
+                or ""
+            ).strip()
+            if env_pg:
+                raw = env_pg
+            elif os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"):
+                raw = "sqlite:////tmp/placeiq.db"
+        if raw.startswith("postgres://"):
+            raw = "postgresql://" + raw[len("postgres://"):]
+        return raw
 
     @property
     def effective_env(self) -> str:

@@ -27,6 +27,7 @@ from app.routers import (
     timscdr,
     tpo,
 )
+from app.services.bootstrap_service import bootstrap_empty_database
 from app.services.ml_service import load_models
 from app.services.otp_service import cleanup_old_otps
 from app.services.timscdr_sync_service import ensure_timscdr_seeded
@@ -48,12 +49,16 @@ async def _otp_cleanup_loop():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+    try:
+        os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+    except OSError:
+        pass
     Base.metadata.create_all(bind=engine)
     load_models()
     db = SessionLocal()
     try:
         cleanup_old_otps(db)
+        bootstrap_empty_database(db)
         ensure_timscdr_seeded(db)
     finally:
         db.close()

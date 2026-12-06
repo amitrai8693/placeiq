@@ -202,6 +202,30 @@ def create_refresh_token(
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.JWT_ALGORITHM)
 
 
+def create_voice_session_token(
+    subject: str,
+    role: str,
+    jti: str,
+    language: str = "auto",
+    token_version: int = 1,
+    ttl_seconds: int = 300,
+) -> str:
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(seconds=ttl_seconds)
+    payload: Dict[str, Any] = {
+        "sub": subject,
+        "role": role.upper(),
+        "type": "voice_live",
+        "jti": jti,
+        "lang": language,
+        "tv": token_version,
+        "iat": int(now.timestamp()),
+        "exp": int(expire.timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.JWT_ALGORITHM)
+
+
 def decode_token(token: str) -> Dict[str, Any]:
     settings = get_settings()
     return jwt.decode(token, settings.jwt_secret, algorithms=[settings.JWT_ALGORITHM])

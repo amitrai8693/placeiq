@@ -14,6 +14,7 @@ import { PredictionPage } from '../pages/student/PredictionPage';
 import { StudentOverviewPage } from '../pages/student/StudentOverviewPage';
 import { JobsPage } from '../pages/student/JobsPage';
 import { ApplicationsPage } from '../pages/student/ApplicationsPage';
+import { CareerChatbotWidget } from '../components/chat/CareerChatbotWidget';
 import { ToastProvider } from '../context/ToastContext';
 import { AccessibilityProvider, useAccessibility } from '../context/AccessibilityContext';
 
@@ -552,6 +553,83 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
       expect(screen.getByText('1 Applications')).toBeInTheDocument();
       expect(screen.getAllByText('Campus Drive SWE').length).toBeGreaterThanOrEqual(2);
       expect(screen.getAllByText('Drive: On-Campus').length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it('renders multilingual Career AI Coach with Text/Voice modes and language switching', async () => {
+    const scrollMock = vi.fn();
+    Element.prototype.scrollIntoView = scrollMock;
+
+    const chatCalls: Array<{ url: string; body?: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        chatCalls.push({ url, body: typeof init?.body === 'string' ? init.body : undefined });
+        if (url.includes('/chat/status')) {
+          return new Response(
+            JSON.stringify({
+              configured: false,
+              text_model: 'gemini-2.5-flash',
+              live_model: 'gemini-3.1-flash-live-preview',
+              voice_supported: false,
+              supported_languages: [
+                { code: 'auto', label: 'Auto Detect', native_label: 'Auto Detect' },
+                { code: 'en', label: 'English', native_label: 'English' },
+                { code: 'hi', label: 'Hindi', native_label: 'हिन्दी' },
+                { code: 'mr', label: 'Marathi', native_label: 'मराठी' },
+                { code: 'hinglish', label: 'Hinglish', native_label: 'Hinglish' },
+              ],
+              free_tier_notes: [],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('/chat/history')) {
+          return new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.includes('/chat/stream')) {
+          return new Response('Namaste! Aapka profile strong hai.', {
+            status: 200,
+            headers: { 'Content-Type': 'text/plain' },
+          });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    render(<CareerChatbotWidget />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open PlaceIQ Career Chatbot' }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText('PlaceIQ Career Coach').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText('Key Needed')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Text Chat/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /Voice Live/i })).toBeInTheDocument();
+    });
+
+    const langSelect = screen.getByLabelText('Coach language') as HTMLSelectElement;
+    expect(langSelect.value).toBe('auto');
+    fireEvent.change(langSelect, { target: { value: 'hinglish' } });
+    expect(langSelect.value).toBe('hinglish');
+
+    const input = screen.getByPlaceholderText('Ask in English, Hindi, Marathi, Hinglish...');
+    fireEvent.change(input, { target: { value: 'Mera resume kaise improve karu?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send chat message' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Namaste! Aapka profile strong hai.')).toBeInTheDocument();
+    });
+    const streamCall = chatCalls.find((c) => c.url.includes('/chat/stream'));
+    expect(streamCall?.body).toContain('"language":"hinglish"');
+
+    fireEvent.click(screen.getByRole('tab', { name: /Voice Live/i }));
+    await waitFor(() => {
+      expect(screen.getByLabelText('Live audio waveform')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Start Voice Conversation/i })).toBeInTheDocument();
     });
   });
 });

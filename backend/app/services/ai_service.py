@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import os
@@ -44,6 +45,9 @@ TEXT_MODEL_CANDIDATES: List[str] = [
     "gemini-3.8-flash",
     "gemini-3-flash-preview",
     "gemini-3.1-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
 ]
 
 LIVE_MODEL_CANDIDATES: List[str] = [
@@ -112,6 +116,12 @@ def sanitize_gemini_error(err: Exception, api_key: str = "") -> AppError:
     if api_key:
         raw = raw.replace(api_key, "[REDACTED]")
     low = raw.lower()
+    if "503" in raw or "unavailable" in low or "high demand" in low or "overloaded" in low:
+        return AppError(
+            503,
+            "GEMINI_TEMPORARILY_UNAVAILABLE",
+            "Google Gemini is experiencing a temporary traffic spike. Please wait a few seconds and try again.",
+        )
     if "429" in raw or "resource_exhausted" in low or "quota" in low or "rate limit" in low:
         return AppError(
             429,
@@ -178,6 +188,7 @@ async def resolve_gemini_models(api_key: Optional[str] = None) -> Dict[str, Any]
 
     text_model = configured_text
     live_model = configured_live
+    text_candidates: List[str] = [configured_text] + [m for m in TEXT_MODEL_CANDIDATES if m != configured_text]
     discovered = False
     voice_supported = True
 
@@ -201,14 +212,20 @@ async def resolve_gemini_models(api_key: Optional[str] = None) -> Dict[str, Any]
 
             discovered = True
             if gen_models:
-                # Prefer newer active Flash candidates over legacy 2.5 tags that may reject new projects with 404
+                ordered: List[str] = []
                 if configured_text in gen_models and not configured_text.startswith("gemini-2.5-flash"):
-                    text_model = configured_text
-                else:
-                    picked = next((c for c in TEXT_MODEL_CANDIDATES if c in gen_models), None)
-                    if not picked:
-                        picked = next((g for g in gen_models if "flash" in g.lower() and "tts" not in g.lower()), gen_models[0])
-                    text_model = picked
+                    ordered.append(configured_text)
+                for c in TEXT_MODEL_CANDIDATES:
+                    if c in gen_models and c not in ordered:
+                        ordered.append(c)
+                for g in gen_models:
+                    low_g = g.lower()
+                    if "flash" in low_g and not any(x in low_g for x in ("tts", "image", "audio", "lite-preview")) and g not in ordered:
+                        ordered.append(g)
+                if not ordered:
+                    ordered = [gen_models[0]]
+                text_model = ordered[0]
+                text_candidates = ordered
 
             if bidi_models:
                 if configured_live in bidi_models:
@@ -228,12 +245,147 @@ async def resolve_gemini_models(api_key: Optional[str] = None) -> Dict[str, Any]
     result = {
         "configured": True,
         "text_model": text_model,
+        "text_candidates": text_candidates,
         "live_model": live_model,
         "voice_supported": voice_supported,
         "discovered": discovered,
     }
     _MODEL_DISCOVERY_CACHE[key_hash] = {"ts": time.time(), "data": result}
     return result
+
+
+def _is_retryable_gemini_error(exc: Exception) -> bool:
+    raw = str(exc or "")
+    low = raw.lower()
+    if any(tok in low for tok in ("401", "403", "api_key_invalid", "api key not valid", "permission_denied")):
+        return False
+    return any(
+        tok in low
+        for tok in (
+            "503",
+            "unavailable",
+            "high demand",
+            "overloaded",
+            "429",
+            "resource_exhausted",
+            "quota",
+            "rate limit",
+            "500",
+            "internal",
+            "504",
+            "timeout",
+            "timed out",
+            "404",
+            "not found",
+            "not supported",
+        )
+    )
+
+
+async def _generate_with_fallback(
+    api_key: str,
+    models_info: Dict[str, Any],
+    *,
+    contents: Any,
+    config: types.GenerateContentConfig,
+) -> Tuple[Any, str]:
+    raw_candidates = list(models_info.get("text_candidates") or [models_info.get("text_model", "gemini-3.5-flash")])
+    candidates: List[str] = []
+    for c in raw_candidates:
+        if c and c not in candidates:
+            candidates.append(c)
+    candidates = candidates[:4]
+
+    client = create_genai_client(api_key)
+    last_exc: Optional[Exception] = None
+    for idx, model_name in enumerate(candidates):
+        try:
+            resp = await client.aio.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+            return resp, model_name
+        except Exception as exc:
+            last_exc = exc
+            if not _is_retryable_gemini_error(exc):
+                raise sanitize_gemini_error(exc, api_key)
+            if idx < len(candidates) - 1:
+                await asyncio.sleep(0.35)
+                continue
+            # Single retry after brief backoff on the final candidate for transient 503 spikes
+            await asyncio.sleep(0.75)
+            try:
+                resp = await client.aio.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                return resp, model_name
+            except Exception as retry_exc:
+                raise sanitize_gemini_error(retry_exc, api_key)
+    raise sanitize_gemini_error(last_exc or RuntimeError("Gemini request failed"), api_key)
+
+
+async def _stream_with_fallback(
+    api_key: str,
+    models_info: Dict[str, Any],
+    *,
+    contents: Any,
+    config: types.GenerateContentConfig,
+) -> AsyncIterator[Tuple[str, str]]:
+    raw_candidates = list(models_info.get("text_candidates") or [models_info.get("text_model", "gemini-3.5-flash")])
+    candidates: List[str] = []
+    for c in raw_candidates:
+        if c and c not in candidates:
+            candidates.append(c)
+    candidates = candidates[:4]
+
+    client = create_genai_client(api_key)
+    last_exc: Optional[Exception] = None
+    for idx, model_name in enumerate(candidates):
+        emitted = False
+        try:
+            stream = await client.aio.models.generate_content_stream(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+            async for chunk in stream:
+                part_text = getattr(chunk, "text", None) or ""
+                if part_text:
+                    emitted = True
+                    yield part_text, model_name
+            if emitted:
+                return
+            last_exc = RuntimeError("Gemini returned an empty stream")
+        except Exception as exc:
+            last_exc = exc
+            if emitted or not _is_retryable_gemini_error(exc):
+                raise sanitize_gemini_error(exc, api_key)
+        if idx < len(candidates) - 1:
+            await asyncio.sleep(0.35)
+            continue
+        # Brief retry on final candidate before failing over
+        await asyncio.sleep(0.75)
+        try:
+            stream = await client.aio.models.generate_content_stream(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+            async for chunk in stream:
+                part_text = getattr(chunk, "text", None) or ""
+                if part_text:
+                    emitted = True
+                    yield part_text, model_name
+            if emitted:
+                return
+        except Exception as retry_exc:
+            raise sanitize_gemini_error(retry_exc, api_key)
+    if last_exc:
+        raise sanitize_gemini_error(last_exc, api_key)
+    raise AppError(502, "GEMINI_EMPTY_RESPONSE", "Gemini returned an empty stream. Please try again.")
 
 
 def get_interview_questions(role: str, difficulty: str) -> List[Dict[str, str]]:
@@ -270,7 +422,6 @@ async def generate_interview_questions_with_gemini(
         return get_interview_questions(role, difficulty)
     try:
         models_info = await resolve_gemini_models(api_key)
-        client = create_genai_client(api_key)
         lang_code = (language or "auto").strip().lower()
         lang_hint = (
             "English"
@@ -285,8 +436,9 @@ async def generate_interview_questions_with_gemini(
             "2 with category 'Technical', 1 with category 'Behavioral', 1 with category 'HR'. "
             "Each object must have keys: category, question."
         )
-        resp = await client.aio.models.generate_content(
-            model=models_info["text_model"],
+        resp, _used_model = await _generate_with_fallback(
+            api_key,
+            models_info,
             contents=prompt,
             config=types.GenerateContentConfig(
                 temperature=0.5,
@@ -367,9 +519,9 @@ async def transcribe_interview_audio(
     )
     _ = question  # Do not bias silent-audio transcription with question text
     try:
-        client = create_genai_client(api_key)
-        resp = await client.aio.models.generate_content(
-            model=models_info["text_model"],
+        resp, used_model = await _generate_with_fallback(
+            api_key,
+            models_info,
             contents=[
                 types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime),
                 prompt,
@@ -397,7 +549,7 @@ async def transcribe_interview_audio(
         return {
             "transcript": transcript,
             "detected_language": detected,
-            "engine": f"gemini:{models_info['text_model']}",
+            "engine": f"gemini:{used_model}",
         }
     except AppError:
         raise
@@ -418,7 +570,6 @@ async def evaluate_interview_answer(
     api_key = get_gemini_api_key()
     if api_key:
         models_info = await resolve_gemini_models(api_key)
-        client = create_genai_client(api_key)
         prior_summary = ""
         if prior_turns:
             answered_prior = [t for t in prior_turns if t.get("answer")]
@@ -447,8 +598,9 @@ async def evaluate_interview_answer(
             "follow_up_question (single relevant follow-up question string)."
         )
         try:
-            resp = await client.aio.models.generate_content(
-                model=models_info["text_model"],
+            resp, used_model = await _generate_with_fallback(
+                api_key,
+                models_info,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=0.3,
@@ -468,7 +620,7 @@ async def evaluate_interview_answer(
                     "improvements": [str(s) for s in (parsed.get("improvements") or [])[:3]] or ["Add concrete trade-offs and measurable outcomes."],
                     "sample_answer": str(parsed.get("sample_answer") or "").strip(),
                     "follow_up_question": str(parsed.get("follow_up_question") or "").strip(),
-                    "engine": f"gemini:{models_info['text_model']}",
+                    "engine": f"gemini:{used_model}",
                 }
         except AppError:
             raise
@@ -816,15 +968,14 @@ async def generate_career_chat_reply(
 
     api_key = require_gemini_api_key()
     models_info = await resolve_gemini_models(api_key)
-    text_model = models_info["text_model"]
     sys_instruction = build_career_coach_system_instruction(student_context, language=language, voice_mode=False)
     contents = _history_to_genai_contents(history or [], message)
 
     settings = get_settings()
     try:
-        client = create_genai_client(api_key)
-        resp = await client.aio.models.generate_content(
-            model=text_model,
+        resp, used_model = await _generate_with_fallback(
+            api_key,
+            models_info,
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=sys_instruction,
@@ -837,7 +988,7 @@ async def generate_career_chat_reply(
             raise AppError(502, "GEMINI_EMPTY_RESPONSE", "Gemini returned an empty response. Please try rephrasing.")
         return {
             "reply": reply_text,
-            "engine": f"gemini:{text_model}",
+            "engine": f"gemini:{used_model}",
             "refused": False,
             "language": language,
         }
@@ -864,30 +1015,23 @@ async def stream_career_chat_reply(
 
     api_key = require_gemini_api_key()
     models_info = await resolve_gemini_models(api_key)
-    text_model = models_info["text_model"]
     sys_instruction = build_career_coach_system_instruction(student_context, language=language, voice_mode=False)
     contents = _history_to_genai_contents(history or [], message)
     settings = get_settings()
 
     try:
-        client = create_genai_client(api_key)
-        stream = await client.aio.models.generate_content_stream(
-            model=text_model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=sys_instruction,
-                temperature=0.6,
-                max_output_tokens=settings.GEMINI_MAX_OUTPUT_TOKENS,
-            ),
+        config = types.GenerateContentConfig(
+            system_instruction=sys_instruction,
+            temperature=0.6,
+            max_output_tokens=settings.GEMINI_MAX_OUTPUT_TOKENS,
         )
-        emitted = False
-        async for chunk in stream:
-            part_text = getattr(chunk, "text", None) or ""
-            if part_text:
-                emitted = True
-                yield (part_text, False, f"gemini:{text_model}")
-        if not emitted:
-            raise AppError(502, "GEMINI_EMPTY_RESPONSE", "Gemini returned an empty stream. Please try again.")
+        async for part_text, used_model in _stream_with_fallback(
+            api_key,
+            models_info,
+            contents=contents,
+            config=config,
+        ):
+            yield (part_text, False, f"gemini:{used_model}")
     except AppError:
         raise
     except Exception as exc:

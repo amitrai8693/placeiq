@@ -478,3 +478,80 @@ def test_mock_interview_multilingual_transcription_eval_and_guards(client: TestC
     assert ans1.status_code == 200
     assert "Previous Interview Context" in eval_prompts[-1]
     assert "Explain REST vs GraphQL" in eval_prompts[-1]
+
+
+def test_gemini_503_high_demand_automatic_model_fallback_and_clean_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    tok = _register_and_login_student(client)
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-fallback-503")
+    ai_service._MODEL_DISCOVERY_CACHE.clear()
+
+    async def fake_resolve(_api_key=None):
+        return {
+            "configured": True,
+            "text_model": "gemini-3.5-flash",
+            "text_candidates": ["gemini-3.5-flash", "gemini-2.5-flash"],
+            "live_model": "gemini-3.1-flash-live-preview",
+            "voice_supported": True,
+            "discovered": True,
+        }
+
+    monkeypatch.setattr(ai_service, "resolve_gemini_models", fake_resolve)
+
+    tried_models = []
+
+    class FallbackFakeModels:
+        async def generate_content(self, *, model, contents, config=None):
+            tried_models.append(("sync", model))
+            if model == "gemini-3.5-flash":
+                raise RuntimeError(
+                    "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand.', 'status': 'UNAVAILABLE'}}"
+                )
+            return SimpleNamespace(text="Fallback reply ready for placements!")
+
+        async def generate_content_stream(self, *, model, contents, config=None):
+            tried_models.append(("stream", model))
+            if model == "gemini-3.5-flash":
+                raise RuntimeError("503 UNAVAILABLE. Spikes in demand are usually temporary.")
+
+            async def _gen():
+                yield SimpleNamespace(text="Streamed via fallback model.")
+
+            return _gen()
+
+    monkeypatch.setattr(
+        ai_service,
+        "create_genai_client",
+        lambda *_a, **_kw: SimpleNamespace(aio=SimpleNamespace(models=FallbackFakeModels())),
+    )
+
+    # Non-stream fails over cleanly from 503 primary -> fallback Flash model
+    r_msg = client.post("/api/v1/chat/message", headers=headers, json={"message": "Give me an SQL roadmap", "language": "en"})
+    assert r_msg.status_code == 200
+    assert r_msg.json()["reply"] == "Fallback reply ready for placements!"
+    assert r_msg.json()["engine"] == "gemini:gemini-2.5-flash"
+
+    # Stream fails over cleanly before emitting first chunk
+    r_stream = client.post("/api/v1/chat/stream", headers=headers, json={"message": "Give me DSA tips", "language": "en"})
+    assert r_stream.status_code == 200
+    assert "Streamed via fallback model." in r_stream.text
+    assert ("stream", "gemini-3.5-flash") in tried_models
+    assert ("stream", "gemini-2.5-flash") in tried_models
+
+    # When ALL models return 503 UNAVAILABLE, return clean 503 GEMINI_TEMPORARILY_UNAVAILABLE (no raw dict)
+    class AllUnavailableModels:
+        async def generate_content_stream(self, **_kwargs):
+            raise RuntimeError("503 UNAVAILABLE. {'error': {'code': 503, 'status': 'UNAVAILABLE'}}")
+
+    monkeypatch.setattr(
+        ai_service,
+        "create_genai_client",
+        lambda *_a, **_kw: SimpleNamespace(aio=SimpleNamespace(models=AllUnavailableModels())),
+    )
+    r_503 = client.post("/api/v1/chat/stream", headers=headers, json={"message": "Test 503", "language": "en"})
+    assert r_503.status_code == 503
+    assert r_503.json()["code"] == "GEMINI_TEMPORARILY_UNAVAILABLE"
+    assert "'error':" not in r_503.json()["message"]

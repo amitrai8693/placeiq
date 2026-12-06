@@ -726,3 +726,70 @@ def test_password_policy_and_last_2_history_across_change_and_reset(client: Test
         json={"current_password": p3, "new_password": p1, "confirm_password": p1},
     )
     assert reuse_p1_after.status_code == 200, reuse_p1_after.text
+
+
+def test_student_apply_to_job_and_drive_displays_in_applications(client: TestClient):
+    """Verify applying to a job or placement drive persists and displays in GET /applications/me."""
+    tok = claim_roster_student(
+        client,
+        name="Priya Delta",
+        roll_no="1005",
+        batch="A",
+        email="s1005.apps@gmail.com",
+    )
+    up = client.put(
+        "/api/v1/students/me",
+        headers=auth_header(tok),
+        json={"cgpa": 8.4, "backlogs": 0, "branch": "MCA"},
+    )
+    assert up.status_code == 200
+
+    tpo_tok, _ = login_2step(client, TPO_EMAIL, TPO_PW, "TPO")
+    drive_title = f"Campus Drive Role {int(time.time())}"
+    drv = client.post(
+        "/api/v1/tpo/drives",
+        headers=auth_header(tpo_tok),
+        json={
+            "company_id": 1,
+            "title": drive_title,
+            "package_lpa": 11.5,
+            "min_cgpa": 7.0,
+            "max_backlogs": 0,
+            "allowed_branches": ["MCA", "CSE"],
+            "drive_date": "2027-02-01T10:00:00Z",
+            "mode": "On-Campus",
+        },
+    )
+    assert drv.status_code == 201, drv.text
+    drive_job_id = drv.json()["job_id"]
+
+    rec_before = client.get("/api/v1/jobs/recommended", headers=auth_header(tok))
+    assert rec_before.status_code == 200
+    jobs = rec_before.json()
+    plain_job = next(j for j in jobs if j["eligibility"]["eligible"] and j["drive"] is None)
+    drive_job = next(j for j in jobs if j["id"] == drive_job_id)
+    assert drive_job["drive"]["mode"] == "On-Campus"
+
+    # Apply to both a placement drive and a regular job
+    res_drive = client.post("/api/v1/applications", headers=auth_header(tok), json={"job_id": drive_job["id"]})
+    assert res_drive.status_code == 201, res_drive.text
+    assert res_drive.json()["drive"]["mode"] == "On-Campus"
+
+    res_job = client.post("/api/v1/applications", headers=auth_header(tok), json={"job_id": plain_job["id"]})
+    assert res_job.status_code == 201, res_job.text
+    assert res_job.json()["drive"] is None
+
+    # Verify both appear in /applications/me and show applied_status in /jobs/recommended
+    my_apps = client.get("/api/v1/applications/me", headers=auth_header(tok))
+    assert my_apps.status_code == 200
+    app_list = my_apps.json()
+    app_job_ids = {a["job_id"]: a for a in app_list}
+    assert drive_job["id"] in app_job_ids
+    assert plain_job["id"] in app_job_ids
+    assert app_job_ids[drive_job["id"]]["drive"]["mode"] == "On-Campus"
+    assert app_job_ids[plain_job["id"]]["drive"] is None
+
+    rec_after = client.get("/api/v1/jobs/recommended", headers=auth_header(tok)).json()
+    rec_by_id = {j["id"]: j for j in rec_after}
+    assert rec_by_id[drive_job["id"]]["applied_status"] == "applied"
+    assert rec_by_id[plain_job["id"]]["applied_status"] == "applied"

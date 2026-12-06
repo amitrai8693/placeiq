@@ -61,6 +61,7 @@ export const JobsPage: React.FC = () => {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['recommended-jobs'] });
       qc.invalidateQueries({ queryKey: ['my-applications'] });
+      qc.invalidateQueries({ queryKey: ['notifications'] });
       showToast('Application submitted successfully!', 'success');
     },
     onError: (err: Error) => showToast(err.message, 'error'),

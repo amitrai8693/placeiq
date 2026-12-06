@@ -17,6 +17,7 @@ interface ApplicationRecord {
   remarks: string;
   interview_date?: string | null;
   applied_at: string;
+  drive?: { id: number; drive_date: string; mode: string } | null;
 }
 
 const STAGES = ['applied', 'shortlisted', 'interview', 'selected'] as const;
@@ -57,6 +58,7 @@ export const ApplicationsPage: React.FC = () => {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['my-applications'] });
       qc.invalidateQueries({ queryKey: ['recommended-jobs'] });
+      qc.invalidateQueries({ queryKey: ['notifications'] });
       showToast('Application withdrawn.', 'info');
     },
     onError: (err: Error) => showToast(err.message, 'error'),
@@ -95,6 +97,7 @@ export const ApplicationsPage: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="highlight">{app.package_lpa} LPA</Badge>
                   <Badge variant="neutral">{app.match_score}% Match</Badge>
+                  {app.drive && <Badge variant="accent">Drive: {app.drive.mode}</Badge>}
                   {app.status !== 'selected' && (
                     <Button
                       variant="ghost"

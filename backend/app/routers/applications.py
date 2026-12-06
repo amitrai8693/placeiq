@@ -6,7 +6,7 @@ from app.core.database import get_db
 from app.core.deps import require_roles
 from app.core.errors import AppError
 from app.models.platform import Notification
-from app.models.recruitment import Application, Company, Job
+from app.models.recruitment import Application, Company, Drive, Job
 from app.models.student import Skill, Student, StudentSkill
 from app.models.user import User
 from app.routers.jobs import compute_job_match, evaluate_eligibility
@@ -31,23 +31,39 @@ def list_my_applications(
         .order_by(Application.applied_at.desc())
         .all()
     )
-    return [
-        {
-            "id": app.id,
-            "job_id": job.id,
-            "job_title": job.title,
-            "company_name": comp.name,
-            "package_lpa": job.package_lpa,
-            "location": job.location,
-            "status": app.status,
-            "match_score": app.match_score,
-            "remarks": app.remarks,
-            "interview_date": app.interview_date.isoformat() if app.interview_date else None,
-            "applied_at": app.applied_at.isoformat(),
-            "updated_at": app.updated_at.isoformat(),
-        }
-        for app, job, comp in rows
-    ]
+    job_ids = [job.id for _, job, _ in rows]
+    drive_by_job = (
+        {d.job_id: d for d in db.query(Drive).filter(Drive.job_id.in_(job_ids)).all()}
+        if job_ids
+        else {}
+    )
+    results = []
+    for app, job, comp in rows:
+        drv = drive_by_job.get(job.id)
+        results.append(
+            {
+                "id": app.id,
+                "job_id": job.id,
+                "job_title": job.title,
+                "company_name": comp.name,
+                "package_lpa": job.package_lpa,
+                "location": job.location,
+                "status": app.status,
+                "match_score": app.match_score,
+                "remarks": app.remarks,
+                "interview_date": app.interview_date.isoformat() if app.interview_date else None,
+                "applied_at": app.applied_at.isoformat(),
+                "updated_at": app.updated_at.isoformat(),
+                "drive": {
+                    "id": drv.id,
+                    "drive_date": drv.drive_date.isoformat(),
+                    "mode": drv.mode,
+                }
+                if drv
+                else None,
+            }
+        )
+    return results
 
 
 @router.post("", status_code=201)
@@ -108,11 +124,22 @@ def apply_to_job(
     )
     db.commit()
     db.refresh(app)
+    from app.routers.tpo import invalidate_analytics_cache
+
+    invalidate_analytics_cache()
+    drv = db.query(Drive).filter(Drive.job_id == job.id).first()
     return {
         "id": app.id,
         "job_id": app.job_id,
         "status": app.status,
         "match_score": app.match_score,
+        "drive": {
+            "id": drv.id,
+            "drive_date": drv.drive_date.isoformat(),
+            "mode": drv.mode,
+        }
+        if drv
+        else None,
     }
 
 
@@ -133,3 +160,6 @@ def withdraw_application(
         raise AppError(400, "CANNOT_WITHDRAW_SELECTED", "Cannot withdraw an accepted/selected offer")
     db.delete(app)
     db.commit()
+    from app.routers.tpo import invalidate_analytics_cache
+
+    invalidate_analytics_cache()

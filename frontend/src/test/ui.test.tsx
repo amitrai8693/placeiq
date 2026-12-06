@@ -11,6 +11,10 @@ import { AlumniStoriesPage } from '../pages/common/AlumniStoriesPage';
 import { TimscdrActivitiesPage } from '../pages/common/TimscdrActivitiesPage';
 import { TimscdrSyncPage } from '../pages/common/TimscdrSyncPage';
 import { PredictionPage } from '../pages/student/PredictionPage';
+import { StudentOverviewPage } from '../pages/student/StudentOverviewPage';
+import { JobsPage } from '../pages/student/JobsPage';
+import { ApplicationsPage } from '../pages/student/ApplicationsPage';
+import { ToastProvider } from '../context/ToastContext';
 import { AccessibilityProvider, useAccessibility } from '../context/AccessibilityContext';
 
 const A11yProbe = () => {
@@ -412,6 +416,142 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
       );
       expect(screen.getByText('Mock Virtual Interview Sessions')).toBeInTheDocument();
       expect(screen.getByText('TIMSCDR Data Sync & Review Center')).toBeInTheDocument();
+    });
+  });
+
+  it('replaces Portfolio Items with Jobs and Drives and displays applied jobs & drives across sections', async () => {
+    let applied = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        let body: unknown = {};
+        if (url.includes('/students/me')) {
+          body = {
+            user_id: 188,
+            name: 'Amit Rai',
+            display_name: 'Amit Rai',
+            email: 'amit@gmail.com',
+            roll_no: '1001',
+            program: 'MCA',
+            year: 'FY',
+            batch_division: 'A',
+            academic_year: '2026-27',
+            semester: 1,
+            profile_claimed: true,
+            branch: 'MCA',
+            passout_year: 2028,
+            cgpa: 8.5,
+            backlogs: 0,
+            tenth_pct: 85,
+            twelfth_pct: 84,
+            phone: '9999999999',
+            github_url: 'https://github.com/amit',
+            linkedin_url: 'https://linkedin.com/in/amit',
+            target_role: 'Software Development Engineer',
+            about: 'Aspiring software engineer building full-stack systems.',
+            completeness: { percentage: 85, missing: [], ml_unlocked: true, ml_missing: [] },
+            skills: [{ id: 1, skill_id: 1, skill_name: 'Python', category: 'Core', level: 4 }],
+            projects: [],
+            internships: [],
+            certifications: [],
+          };
+        } else if (url.includes('/predictions/me')) {
+          body = {
+            locked: false,
+            probability: 80,
+            risk_level: 'Low',
+            predicted_package_band: '6–9 LPA',
+          };
+        } else if (url.includes('/tpo/announcements')) {
+          body = [];
+        } else if (url.includes('/applications') && init?.method === 'POST') {
+          applied = true;
+          body = {
+            id: 101,
+            job_id: 11,
+            status: 'applied',
+            match_score: 88,
+            drive: { id: 11, drive_date: '2027-01-15T10:00:00Z', mode: 'On-Campus' },
+          };
+        } else if (url.includes('/applications/me')) {
+          body = applied
+            ? [
+                {
+                  id: 101,
+                  job_id: 11,
+                  job_title: 'Campus Drive SWE',
+                  company_name: 'Apex Tech',
+                  package_lpa: 12.0,
+                  location: 'Mumbai',
+                  status: 'applied',
+                  match_score: 88,
+                  remarks: '',
+                  interview_date: null,
+                  applied_at: '2026-12-06T00:00:00Z',
+                  drive: { id: 11, drive_date: '2027-01-15T10:00:00Z', mode: 'On-Campus' },
+                },
+              ]
+            : [];
+        } else if (url.includes('/jobs/recommended')) {
+          body = [
+            {
+              id: 11,
+              title: 'Campus Drive SWE',
+              description: 'Campus placement role',
+              required_skills: ['Python'],
+              package_lpa: 12.0,
+              location: 'Mumbai',
+              job_type: 'Full-Time',
+              min_cgpa: 7.0,
+              max_backlogs: 0,
+              allowed_branches: ['MCA'],
+              deadline: '2027-01-20T00:00:00Z',
+              company: { id: 1, name: 'Apex Tech', industry: 'Software', website: 'https://apex.example' },
+              drive: { id: 11, drive_date: '2027-01-15T10:00:00Z', mode: 'On-Campus', rounds: ['OA', 'Tech'] },
+              applied_status: applied ? 'applied' : null,
+              match_score: 88,
+              matched_skills: ['Python'],
+              missing_skills: [],
+              why_matches: 'Meets all criteria',
+              eligibility: { eligible: true, rules: [{ rule: 'Min CGPA 7.0', passed: true, actual: '8.5' }] },
+            },
+          ];
+        }
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      })
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ToastProvider>
+            <StudentOverviewPage />
+            <JobsPage />
+            <ApplicationsPage />
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Portfolio Items/i)).not.toBeInTheDocument();
+      expect(screen.getByText('Jobs and Drives')).toBeInTheDocument();
+      expect(screen.getByText('Applied · 1 Open')).toBeInTheDocument();
+      expect(screen.getByText('No Applications Yet')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'One-Click Apply' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Status: APPLIED')).toBeInTheDocument();
+      expect(screen.getByText('1 Applications')).toBeInTheDocument();
+      expect(screen.getAllByText('Campus Drive SWE').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('Drive: On-Campus').length).toBeGreaterThanOrEqual(2);
     });
   });
 });

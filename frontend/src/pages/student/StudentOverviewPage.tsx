@@ -27,6 +27,16 @@ export const StudentOverviewPage: React.FC = () => {
     queryFn: () => apiFetch('/tpo/announcements'),
   });
 
+  const { data: applications = [] } = useQuery<Array<{ id: number; job_id: number; status: string }>>({
+    queryKey: ['my-applications'],
+    queryFn: () => apiFetch('/applications/me'),
+  });
+
+  const { data: jobs = [] } = useQuery<Array<{ id: number; applied_status?: string | null }>>({
+    queryKey: ['recommended-jobs', '', false],
+    queryFn: () => apiFetch('/jobs/recommended?q=&only_eligible=false'),
+  });
+
   if (pLoad || !profile) return <Skeleton className="h-96 w-full" />;
 
   const isLocked = Boolean(pred?.locked) || !profile.completeness.ml_unlocked;
@@ -70,9 +80,9 @@ export const StudentOverviewPage: React.FC = () => {
           icon={<Sparkles className="w-4 h-4" />}
         />
         <StatCard
-          label="Portfolio Items"
-          value={profile.projects.length + profile.internships.length}
-          delta={`${profile.certifications.length} Certs`}
+          label="Jobs and Drives"
+          value={applications.length}
+          delta={`Applied · ${jobs.length} Open`}
           icon={<Briefcase className="w-4 h-4" />}
         />
       </div>

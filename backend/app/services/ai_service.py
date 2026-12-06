@@ -815,10 +815,10 @@ def build_student_coach_context(db: Session, current_user: Any) -> Dict[str, Any
             {"company": i.company, "role": i.role, "duration_months": i.duration_months}
             for i in internships
         ],
-        "certifications": [{"name": c.name, "issuer": c.issuer} for c in certs],
+        "certifications": [{"name": c.title, "issuer": c.issuer} for c in certs],
         "latest_resume": {
             "ats_score": latest_resume.ats_score,
-            "parsed_skills": (latest_resume.parsed_skills or [])[:12],
+            "parsed_skills": list((latest_resume.parsed_json or {}).get("extracted_skills") or [])[:12],
         }
         if latest_resume
         else None,

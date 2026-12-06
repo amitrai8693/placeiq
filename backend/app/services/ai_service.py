@@ -39,16 +39,15 @@ SUPPORTED_LANGUAGES: List[Dict[str, str]] = [
 LANGUAGE_MAP: Dict[str, str] = {item["code"]: item["label"] for item in SUPPORTED_LANGUAGES}
 
 TEXT_MODEL_CANDIDATES: List[str] = [
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
     "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
     "gemini-flash-latest",
-    "gemini-3.8-flash",
-    "gemini-3-flash-preview",
-    "gemini-3.1-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
 ]
+_PER_ATTEMPT_TIMEOUT_SEC = 12.0
 
 LIVE_MODEL_CANDIDATES: List[str] = [
     "gemini-3.1-flash-live-preview",
@@ -213,7 +212,8 @@ async def resolve_gemini_models(api_key: Optional[str] = None) -> Dict[str, Any]
             discovered = True
             if gen_models:
                 ordered: List[str] = []
-                if configured_text in gen_models and not configured_text.startswith("gemini-2.5-flash"):
+                stale_defaults = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash")
+                if configured_text in gen_models and configured_text not in stale_defaults:
                     ordered.append(configured_text)
                 for c in TEXT_MODEL_CANDIDATES:
                     if c in gen_models and c not in ordered:
@@ -257,6 +257,8 @@ async def resolve_gemini_models(api_key: Optional[str] = None) -> Dict[str, Any]
 def _is_retryable_gemini_error(exc: Exception) -> bool:
     raw = str(exc or "")
     low = raw.lower()
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return True
     if any(tok in low for tok in ("401", "403", "api_key_invalid", "api key not valid", "permission_denied")):
         return False
     return any(
@@ -278,8 +280,18 @@ def _is_retryable_gemini_error(exc: Exception) -> bool:
             "404",
             "not found",
             "not supported",
+            "400",
+            "invalid_argument",
+            "empty response",
         )
     )
+
+
+def _config_for_model(config: types.GenerateContentConfig, model_name: str, *, allow_thinking_override: bool = True) -> types.GenerateContentConfig:
+    if "lite" in model_name.lower() or not allow_thinking_override:
+        if getattr(config, "thinking_config", None) is not None:
+            return config.model_copy(update={"thinking_config": None})
+    return config
 
 
 async def _generate_with_fallback(
@@ -289,7 +301,7 @@ async def _generate_with_fallback(
     contents: Any,
     config: types.GenerateContentConfig,
 ) -> Tuple[Any, str]:
-    raw_candidates = list(models_info.get("text_candidates") or [models_info.get("text_model", "gemini-3.5-flash")])
+    raw_candidates = list(models_info.get("text_candidates") or [models_info.get("text_model", "gemini-3-flash-preview")])
     candidates: List[str] = []
     for c in raw_candidates:
         if c and c not in candidates:
@@ -300,30 +312,24 @@ async def _generate_with_fallback(
     last_exc: Optional[Exception] = None
     for idx, model_name in enumerate(candidates):
         try:
-            resp = await client.aio.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=config,
+            resp = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=_config_for_model(config, model_name),
+                ),
+                timeout=_PER_ATTEMPT_TIMEOUT_SEC,
             )
+            if not (getattr(resp, "text", None) or "").strip():
+                raise RuntimeError(f"Empty response from {model_name}")
             return resp, model_name
         except Exception as exc:
             last_exc = exc
             if not _is_retryable_gemini_error(exc):
                 raise sanitize_gemini_error(exc, api_key)
             if idx < len(candidates) - 1:
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.25)
                 continue
-            # Single retry after brief backoff on the final candidate for transient 503 spikes
-            await asyncio.sleep(0.75)
-            try:
-                resp = await client.aio.models.generate_content(
-                    model=model_name,
-                    contents=contents,
-                    config=config,
-                )
-                return resp, model_name
-            except Exception as retry_exc:
-                raise sanitize_gemini_error(retry_exc, api_key)
     raise sanitize_gemini_error(last_exc or RuntimeError("Gemini request failed"), api_key)
 
 
@@ -334,7 +340,7 @@ async def _stream_with_fallback(
     contents: Any,
     config: types.GenerateContentConfig,
 ) -> AsyncIterator[Tuple[str, str]]:
-    raw_candidates = list(models_info.get("text_candidates") or [models_info.get("text_model", "gemini-3.5-flash")])
+    raw_candidates = list(models_info.get("text_candidates") or [models_info.get("text_model", "gemini-3-flash-preview")])
     candidates: List[str] = []
     for c in raw_candidates:
         if c and c not in candidates:
@@ -346,43 +352,34 @@ async def _stream_with_fallback(
     for idx, model_name in enumerate(candidates):
         emitted = False
         try:
-            stream = await client.aio.models.generate_content_stream(
-                model=model_name,
-                contents=contents,
-                config=config,
+            stream = await asyncio.wait_for(
+                client.aio.models.generate_content_stream(
+                    model=model_name,
+                    contents=contents,
+                    config=_config_for_model(config, model_name),
+                ),
+                timeout=_PER_ATTEMPT_TIMEOUT_SEC,
             )
-            async for chunk in stream:
+            stream_iter = stream.__aiter__()
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=_PER_ATTEMPT_TIMEOUT_SEC)
+                except StopAsyncIteration:
+                    break
                 part_text = getattr(chunk, "text", None) or ""
                 if part_text:
                     emitted = True
                     yield part_text, model_name
             if emitted:
                 return
-            last_exc = RuntimeError("Gemini returned an empty stream")
+            last_exc = RuntimeError(f"Empty response stream from {model_name}")
         except Exception as exc:
             last_exc = exc
             if emitted or not _is_retryable_gemini_error(exc):
                 raise sanitize_gemini_error(exc, api_key)
         if idx < len(candidates) - 1:
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.25)
             continue
-        # Brief retry on final candidate before failing over
-        await asyncio.sleep(0.75)
-        try:
-            stream = await client.aio.models.generate_content_stream(
-                model=model_name,
-                contents=contents,
-                config=config,
-            )
-            async for chunk in stream:
-                part_text = getattr(chunk, "text", None) or ""
-                if part_text:
-                    emitted = True
-                    yield part_text, model_name
-            if emitted:
-                return
-        except Exception as retry_exc:
-            raise sanitize_gemini_error(retry_exc, api_key)
     if last_exc:
         raise sanitize_gemini_error(last_exc, api_key)
     raise AppError(502, "GEMINI_EMPTY_RESPONSE", "Gemini returned an empty stream. Please try again.")
@@ -981,6 +978,7 @@ async def generate_career_chat_reply(
                 system_instruction=sys_instruction,
                 temperature=0.6,
                 max_output_tokens=settings.GEMINI_MAX_OUTPUT_TOKENS,
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
             ),
         )
         reply_text = (resp.text or "").strip()
@@ -1024,6 +1022,7 @@ async def stream_career_chat_reply(
             system_instruction=sys_instruction,
             temperature=0.6,
             max_output_tokens=settings.GEMINI_MAX_OUTPUT_TOKENS,
+            thinking_config=types.ThinkingConfig(thinking_budget=0),
         )
         async for part_text, used_model in _stream_with_fallback(
             api_key,

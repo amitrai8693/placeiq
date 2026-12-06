@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,https://placeiq86.vercel.app"
 
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-3.5-flash"
+    GEMINI_MODEL: str = "gemini-3-flash-preview"
     GEMINI_LIVE_MODEL: str = "gemini-3.1-flash-live-preview"
     GEMINI_MAX_OUTPUT_TOKENS: int = 2048
     GEMINI_VOICE_MAX_SESSION_SECONDS: int = 600

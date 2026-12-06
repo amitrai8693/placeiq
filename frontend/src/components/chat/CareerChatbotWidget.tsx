@@ -304,6 +304,7 @@ export const CareerChatbotWidget: React.FC = () => {
       const token = localStorage.getItem('placeiq_access_token');
       const res = await fetch(`${getApiBase()}/chat/stream`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -311,7 +312,19 @@ export const CareerChatbotWidget: React.FC = () => {
         body: JSON.stringify({ message: text, language }),
       });
 
-      if (!res.ok) {
+      if (!res.ok || !res.body) {
+        if (res.status === 401 || res.status >= 500 || !res.body) {
+          const fallback = await apiFetch<{ reply: string }>('/chat/message', {
+            method: 'POST',
+            body: JSON.stringify({ message: text, language }),
+          });
+          setMessages((prev) => {
+            const next = [...prev];
+            next[next.length - 1] = { role: 'assistant', content: fallback.reply };
+            return next;
+          });
+          return;
+        }
         let errMessage = 'Failed to reach PlaceIQ Career Coach.';
         try {
           const parsed = await res.json();
@@ -321,9 +334,6 @@ export const CareerChatbotWidget: React.FC = () => {
         }
         throw new Error(errMessage);
       }
-      if (!res.body) {
-        throw new Error('Streaming response body unavailable.');
-      }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -332,14 +342,27 @@ export const CareerChatbotWidget: React.FC = () => {
         const { done, value } = await reader.read();
         if (done) break;
         accumulated += decoder.decode(value, { stream: true });
+        if (accumulated.trim()) {
+          setMessages((prev) => {
+            const next = [...prev];
+            next[next.length - 1] = { role: 'assistant', content: accumulated.trim() };
+            return next;
+          });
+        }
+      }
+      if (!accumulated.trim()) {
+        const fallback = await apiFetch<{ reply: string }>('/chat/message', {
+          method: 'POST',
+          body: JSON.stringify({ message: text, language }),
+        });
         setMessages((prev) => {
           const next = [...prev];
-          next[next.length - 1] = { role: 'assistant', content: accumulated.trim() };
+          next[next.length - 1] = { role: 'assistant', content: fallback.reply };
           return next;
         });
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to send message right now.';
+      const msg = err instanceof Error && err.message ? err.message : 'Unable to send message right now.';
       setMessages((prev) => {
         const next = [...prev];
         next[next.length - 1] = {

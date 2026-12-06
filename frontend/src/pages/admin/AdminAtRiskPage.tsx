@@ -134,7 +134,7 @@ export const AdminAtRiskPage: React.FC = () => {
         <div>
           <h1 className="text-3xl font-display font-extrabold">At-Risk Student Radar (ML)</h1>
           <p className="text-sm text-muted mt-1">
-            Early warning list generated from ML placement predictions with targeted interventions.
+            Early warning list generated from Placement Prediction insights with targeted interventions.
           </p>
         </div>
         <Button

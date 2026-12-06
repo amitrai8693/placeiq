@@ -32,6 +32,10 @@ import { AdminReportsPage } from './pages/admin/AdminReportsPage';
 import { AdminPanelPage } from './pages/admin/AdminPanelPage';
 import { NotificationsPage } from './pages/common/NotificationsPage';
 import { AlumniStoriesPage } from './pages/common/AlumniStoriesPage';
+import { TimscdrAboutPlacementPage } from './pages/common/TimscdrAboutPlacementPage';
+import { TimscdrPlacementPage } from './pages/common/TimscdrPlacementPage';
+import { TimscdrActivitiesPage } from './pages/common/TimscdrActivitiesPage';
+import { TimscdrSyncPage } from './pages/common/TimscdrSyncPage';
 import { MarketTrendsPage } from './pages/common/MarketTrendsPage';
 import { GlobalSearchPage } from './pages/common/GlobalSearchPage';
 import { SettingsPage } from './pages/common/SettingsPage';
@@ -128,7 +132,10 @@ export const App: React.FC = () => {
                       <Route path="practice" element={<PracticeZonePage />} />
                       <Route path="mock-interview" element={<MockInterviewPage />} />
                       <Route path="trends" element={<MarketTrendsPage />} />
+                      <Route path="timscdr-about-placement" element={<TimscdrAboutPlacementPage />} />
+                      <Route path="timscdr-placements" element={<TimscdrPlacementPage />} />
                       <Route path="alumni" element={<AlumniStoriesPage />} />
+                      <Route path="timscdr-activities" element={<TimscdrActivitiesPage />} />
                       <Route path="notifications" element={<NotificationsPage />} />
                       <Route path="search" element={<GlobalSearchPage />} />
                       <Route path="settings" element={<SettingsPage />} />
@@ -152,6 +159,11 @@ export const App: React.FC = () => {
                       <Route path="drives" element={<AdminDrivesPage />} />
                       <Route path="reports" element={<AdminReportsPage />} />
                       <Route path="trends" element={<MarketTrendsPage />} />
+                      <Route path="timscdr-about-placement" element={<TimscdrAboutPlacementPage />} />
+                      <Route path="timscdr-placements" element={<TimscdrPlacementPage />} />
+                      <Route path="alumni" element={<AlumniStoriesPage />} />
+                      <Route path="timscdr-activities" element={<TimscdrActivitiesPage />} />
+                      <Route path="timscdr-sync" element={<TimscdrSyncPage />} />
                       <Route path="notifications" element={<NotificationsPage />} />
                       <Route path="search" element={<GlobalSearchPage />} />
                       <Route path="settings" element={<SettingsPage />} />
@@ -167,6 +179,9 @@ export const App: React.FC = () => {
                       }
                     >
                       <Route index element={<AdminPanelPage />} />
+                      <Route path="timscdr-about-placement" element={<TimscdrAboutPlacementPage />} />
+                      <Route path="timscdr-placements" element={<TimscdrPlacementPage />} />
+                      <Route path="timscdr-sync" element={<TimscdrSyncPage />} />
                       <Route path="notifications" element={<NotificationsPage />} />
                       <Route path="search" element={<GlobalSearchPage />} />
                       <Route path="settings" element={<SettingsPage />} />

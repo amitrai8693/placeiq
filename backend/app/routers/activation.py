@@ -360,7 +360,7 @@ def complete_activation(
         Notification(
             user_id=user.id,
             title="Account Activated!",
-            body=f"Welcome {student.display_name}! Complete your CGPA, skills, and projects to unlock ML placement predictions.",
+            body=f"Welcome {student.display_name}! Complete your CGPA, 10th/12th marks, and skills to unlock Placement Prediction.",
             type="welcome",
         )
     )

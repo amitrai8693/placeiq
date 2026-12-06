@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AlertTriangle, CheckCircle2, Gauge, Lock, RotateCcw, ShieldCheck, Sliders } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Gauge, Lock, RotateCcw, Sliders } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge, Button, Card, ProgressRing, Skeleton } from '../../components/ui';
 import { apiFetch } from '../../lib/api';
@@ -12,19 +12,6 @@ interface ShapFactor {
   value: number;
   impact: number;
   direction: 'positive' | 'negative';
-}
-
-interface ModelMetadata {
-  model_version: string;
-  winning_model: string;
-  training_rows: number;
-  fairness_note: string;
-  cv_comparison: Array<{
-    model: string;
-    cv_f1: number;
-    cv_roc_auc: number;
-    cv_accuracy: number;
-  }>;
 }
 
 interface PredictionResponse {
@@ -39,7 +26,6 @@ interface PredictionResponse {
   model_version: string;
   winning_model: string;
   features: Record<string, number>;
-  metadata?: ModelMetadata;
 }
 
 export const PredictionPage: React.FC = () => {
@@ -93,7 +79,7 @@ export const PredictionPage: React.FC = () => {
     return (
       <div className="flex flex-col gap-6 max-w-2xl">
         <div>
-          <h1 className="text-3xl font-display font-extrabold">ML Placement Predictor</h1>
+          <h1 className="text-3xl font-display font-extrabold">Placement Prediction</h1>
           <p className="text-sm text-muted mt-1">
             Complete the minimum profile fields to unlock explainable placement predictions.
           </p>
@@ -164,7 +150,7 @@ export const PredictionPage: React.FC = () => {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-display font-extrabold">ML Placement Predictor & What-If Simulator</h1>
+          <h1 className="text-3xl font-display font-extrabold">Placement Prediction &amp; What-If Simulator</h1>
           <p className="text-sm text-muted mt-1">
             Explainable placement readiness using {baseline.winning_model} ({baseline.model_version}) + SHAP attributions.
           </p>
@@ -277,37 +263,6 @@ export const PredictionPage: React.FC = () => {
           ))}
         </div>
       </Card>
-
-      {/* Model Card & CV Benchmarks */}
-      {baseline.metadata && (
-        <Card warm>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h2 className="text-lg font-display font-extrabold flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-success" /> Model Card & Fairness Audit
-            </h2>
-            <Badge variant="neutral">{baseline.metadata.training_rows} training records</Badge>
-          </div>
-          <p className="text-xs text-muted mb-4">{baseline.metadata.fairness_note}</p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {baseline.metadata.cv_comparison.map((row) => (
-              <div
-                key={row.model}
-                className={`p-3.5 rounded-card nb-border ${
-                  row.model === baseline.winning_model ? 'bg-highlight text-[#111111]' : 'bg-surface'
-                }`}
-              >
-                <div className="font-display font-extrabold text-sm flex items-center justify-between">
-                  <span>{row.model}</span>
-                  {row.model === baseline.winning_model && <Badge variant="accent">Active</Badge>}
-                </div>
-                <div className="text-xs mt-1.5 font-semibold">
-                  CV F1: {row.cv_f1} · ROC-AUC: {row.cv_roc_auc} · Acc: {row.cv_accuracy}
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
     </div>
   );
 };

@@ -232,7 +232,7 @@ export const ProfilePage: React.FC = () => {
           </div>
           <h1 className="text-3xl font-display font-extrabold">Profile &amp; Career Portfolio</h1>
           <p className="text-sm text-muted mt-1">
-            Edit your display name (if multi-word) and complete academic metrics to unlock ML placement predictions.
+            Edit your display name (if multi-word) and complete academic metrics to unlock Placement Prediction.
           </p>
         </div>
         <Badge variant="highlight">Completeness: {profile.completeness.percentage}%</Badge>

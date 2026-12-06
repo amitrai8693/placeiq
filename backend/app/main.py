@@ -24,10 +24,12 @@ from app.routers import (
     roles,
     skills,
     students,
+    timscdr,
     tpo,
 )
 from app.services.ml_service import load_models
 from app.services.otp_service import cleanup_old_otps
+from app.services.timscdr_sync_service import ensure_timscdr_seeded
 
 settings = get_settings()
 
@@ -52,6 +54,7 @@ async def lifespan(_app: FastAPI):
     db = SessionLocal()
     try:
         cleanup_old_otps(db)
+        ensure_timscdr_seeded(db)
     finally:
         db.close()
     cleanup_task = asyncio.create_task(_otp_cleanup_loop())
@@ -101,6 +104,7 @@ app.include_router(quizzes.router, prefix="/api/v1")
 app.include_router(interviews.router, prefix="/api/v1")
 app.include_router(chat.router, prefix="/api/v1")
 app.include_router(common.router, prefix="/api/v1")
+app.include_router(timscdr.router, prefix="/api/v1")
 
 
 @app.get("/health")

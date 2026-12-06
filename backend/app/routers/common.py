@@ -18,6 +18,7 @@ from app.core.security import (
 from app.models.platform import AlumniStory, Notification
 from app.models.recruitment import Company, Job
 from app.models.student import Student
+from app.models.timscdr import AlumniProfile, PlacementRecruiter, TrainingSession
 from app.models.user import User
 from app.routers.students import serialize_profile
 
@@ -145,7 +146,14 @@ def global_search(
 ):
     term = q.strip()
     if not term:
-        return {"jobs": [], "companies": [], "alumni": []}
+        return {
+            "jobs": [],
+            "companies": [],
+            "alumni": [],
+            "timscdr_alumni": [],
+            "timscdr_recruiters": [],
+            "timscdr_sessions": [],
+        }
     pat = f"%{term}%"
     jobs = (
         db.query(Job, Company)
@@ -161,10 +169,73 @@ def global_search(
         .limit(8)
         .all()
     )
+    t_alumni = (
+        db.query(AlumniProfile)
+        .filter(
+            AlumniProfile.verification_status == "verified",
+            (AlumniProfile.full_name.ilike(pat))
+            | (AlumniProfile.current_company.ilike(pat))
+            | (AlumniProfile.current_designation.ilike(pat)),
+        )
+        .limit(8)
+        .all()
+    )
+    t_recs = (
+        db.query(PlacementRecruiter)
+        .filter(
+            PlacementRecruiter.verification_status == "verified",
+            PlacementRecruiter.company_name.ilike(pat),
+        )
+        .limit(8)
+        .all()
+    )
+    t_sessions = (
+        db.query(TrainingSession)
+        .filter(
+            TrainingSession.verification_status == "verified",
+            (TrainingSession.title.ilike(pat))
+            | (TrainingSession.speaker_name.ilike(pat))
+            | (TrainingSession.organization.ilike(pat)),
+        )
+        .limit(8)
+        .all()
+    )
     return {
         "jobs": [{"id": j.id, "title": j.title, "company": c.name, "package_lpa": j.package_lpa} for j, c in jobs],
         "companies": [{"id": c.id, "name": c.name, "industry": c.industry} for c in companies],
         "alumni": [{"id": a.id, "name": a.name, "company": a.company, "package_lpa": a.package_lpa} for a in alumni],
+        "timscdr_alumni": [
+            {
+                "id": a.id,
+                "full_name": a.full_name,
+                "company": a.current_company,
+                "designation": a.current_designation,
+                "batch_label": a.batch_label,
+                "image_url": a.image_url,
+                "source_url": a.source_url,
+            }
+            for a in t_alumni
+        ],
+        "timscdr_recruiters": [
+            {
+                "id": r.id,
+                "company_name": r.company_name,
+                "confirmed_hires_count": r.confirmed_hires_count,
+                "source_url": r.source_url,
+            }
+            for r in t_recs
+        ],
+        "timscdr_sessions": [
+            {
+                "id": s.id,
+                "title": s.title,
+                "speaker_name": s.speaker_name,
+                "organization": s.organization,
+                "academic_year": s.academic_year,
+                "source_url": s.source_url,
+            }
+            for s in t_sessions
+        ],
     }
 
 

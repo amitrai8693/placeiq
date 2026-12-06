@@ -50,7 +50,7 @@ export const StudentOverviewPage: React.FC = () => {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
-          label="Placement Odds"
+          label="Placement Prob."
           value={isLocked ? 'Locked' : `${pred?.probability ?? 0}%`}
           delta={isLocked ? 'Fill Profile' : pred ? `${pred.risk_level} Risk` : 'Calculating'}
           highlight
@@ -65,7 +65,7 @@ export const StudentOverviewPage: React.FC = () => {
         <StatCard
           label="Est. Package Band"
           value={isLocked ? 'Locked' : pred?.predicted_package_band || 'TBD'}
-          delta="ML Forecast"
+          delta="Placement Prediction"
           accent
           icon={<Sparkles className="w-4 h-4" />}
         />
@@ -85,9 +85,9 @@ export const StudentOverviewPage: React.FC = () => {
                 <Lock className="w-8 h-8 text-accent" />
               </div>
               <div>
-                <h2 className="font-display font-extrabold text-lg">ML Prediction Locked</h2>
+                <h2 className="font-display font-extrabold text-lg">Placement Prediction Locked</h2>
                 <p className="text-xs text-muted mt-1 max-w-xs">
-                  Add CGPA, 10th/12th marks, 3 skills, and 1 project in Profile to unlock placement predictions.
+                  Add CGPA, 10th/12th marks, and at least 3 skills in Profile to unlock placement predictions.
                 </p>
               </div>
               <Link to="/student/profile">
@@ -102,7 +102,7 @@ export const StudentOverviewPage: React.FC = () => {
               <div className="flex flex-wrap justify-center gap-2">
                 <Link to="/student/prediction">
                   <Button size="sm" variant="primary" icon={<Gauge className="w-4 h-4" />}>
-                    Open What-If Simulator
+                    Placement Prediction
                   </Button>
                 </Link>
                 <Link to="/student/resume-analyzer">

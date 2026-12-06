@@ -498,6 +498,7 @@ def test_student_ml_lock_resume_analyzer_skill_gap_and_tpo_drives(client: TestCl
 
     locked = client.get("/api/v1/predictions/me", headers=auth_header(tok))
     assert locked.status_code == 200 and locked.json()["locked"] is True
+    assert "At least 1 project" not in locked.json()["ml_missing"]
 
     client.put(
         "/api/v1/students/me",
@@ -507,6 +508,13 @@ def test_student_ml_lock_resume_analyzer_skill_gap_and_tpo_drives(client: TestCl
     skills = client.get("/api/v1/skills", headers=auth_header(tok)).json()
     for sk in skills[:3]:
         client.post("/api/v1/skills/me", headers=auth_header(tok), json={"skill_id": sk["id"], "level": 4})
+
+    # Unlocked WITHOUT any project added
+    unlocked_no_proj = client.get("/api/v1/predictions/me", headers=auth_header(tok)).json()
+    assert unlocked_no_proj["locked"] is False
+    assert 0 <= unlocked_no_proj["probability"] <= 100
+    assert unlocked_no_proj["features"]["projects_count"] == 0
+
     client.post(
         "/api/v1/projects",
         headers=auth_header(tok),

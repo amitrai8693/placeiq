@@ -85,7 +85,7 @@ export const LandingPage: React.FC = () => {
               Win Drives.
             </h1>
             <p className="text-base sm:text-lg text-muted max-w-2xl leading-relaxed">
-              PlaceIQ unifies explainable ML placement forecasting, NLP resume ATS analysis, personalized weekly roadmaps, mock AI interviews, and live campus drive orchestration for Students, TPOs, and Recruiters.
+              PlaceIQ unifies explainable Placement Prediction, NLP resume ATS analysis, personalized weekly roadmaps, mock AI interviews, and live campus drive orchestration for Students, TPOs, and Recruiters.
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
               <Link to="/login">
@@ -103,7 +103,7 @@ export const LandingPage: React.FC = () => {
 
           <div className="lg:col-span-5 grid grid-cols-2 gap-4">
             <StatCard
-              label="ML Model Accuracy"
+              label="Prediction Accuracy"
               value="91.4%"
               delta="ROC-AUC 0.94"
               deltaTone="positive"
@@ -143,7 +143,7 @@ export const LandingPage: React.FC = () => {
             </p>
             <ul className="text-xs font-semibold flex flex-col gap-1.5">
               <li className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-success shrink-0" /> Explainable ML What-If Simulator
+                <CheckCircle2 className="w-4 h-4 text-success shrink-0" /> Explainable Placement Prediction Simulator
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-success shrink-0" /> Semantic JD Match & Week-by-Week Roadmap

@@ -46,7 +46,6 @@ def compute_completeness(
         ("10th percentage (> 0)", student.tenth_pct > 0),
         ("12th percentage (> 0)", student.twelfth_pct > 0),
         ("At least 3 verified skills", skills_cnt >= 3),
-        ("At least 1 project", proj_cnt >= 1),
     ]
     ml_missing = [label for label, ok in ml_checks if not ok]
     return CompletenessOut(

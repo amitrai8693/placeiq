@@ -9,6 +9,7 @@ import {
   BookOpen,
   Bot,
   Briefcase,
+  Building2,
   Calendar,
   Compass,
   FileCheck2,
@@ -23,6 +24,7 @@ import {
   TrendingUp,
   Upload,
   User,
+  RefreshCw,
   Users,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
@@ -36,7 +38,7 @@ export const STUDENT_NAV: NavItem[] = [
   { to: '/student/profile', label: 'Profile & Skills', icon: <User className="w-4 h-4" /> },
   { to: '/student/resume-builder', label: 'Resume Builder', icon: <FileText className="w-4 h-4" /> },
   { to: '/student/resume-analyzer', label: 'AI Resume Analyzer', icon: <FileCheck2 className="w-4 h-4" /> },
-  { to: '/student/prediction', label: 'ML Prediction', icon: <Gauge className="w-4 h-4" /> },
+  { to: '/student/prediction', label: 'Placement Prediction', icon: <Gauge className="w-4 h-4" /> },
   { to: '/student/skill-gap', label: 'Skill Gap', icon: <Compass className="w-4 h-4" /> },
   { to: '/student/roadmap', label: 'Learning Roadmap', icon: <Map className="w-4 h-4" /> },
   { to: '/student/jobs', label: 'Jobs & Drives', icon: <Briefcase className="w-4 h-4" /> },
@@ -44,7 +46,10 @@ export const STUDENT_NAV: NavItem[] = [
   { to: '/student/practice', label: 'Practice Zone', icon: <BookOpen className="w-4 h-4" /> },
   { to: '/student/mock-interview', label: 'Mock Interview', icon: <Bot className="w-4 h-4" /> },
   { to: '/student/trends', label: 'Market Trends', icon: <TrendingUp className="w-4 h-4" /> },
-  { to: '/student/alumni', label: 'Alumni Stories', icon: <Award className="w-4 h-4" /> },
+  { to: '/student/timscdr-about-placement', label: 'About Placement', icon: <Briefcase className="w-4 h-4" /> },
+  { to: '/student/timscdr-placements', label: 'TIMSCDR Placements', icon: <Building2 className="w-4 h-4" /> },
+  { to: '/student/alumni', label: 'Alumni Hub', icon: <Award className="w-4 h-4" /> },
+  { to: '/student/timscdr-activities', label: 'Alumni Activities', icon: <Calendar className="w-4 h-4" /> },
   { to: '/student/notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
   { to: '/student/settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
 ];
@@ -58,12 +63,20 @@ export const TPO_NAV: NavItem[] = [
   { to: '/tpo/drives', label: 'Drives & Jobs', icon: <Calendar className="w-4 h-4" /> },
   { to: '/tpo/reports', label: 'Reports & Export', icon: <FileText className="w-4 h-4" /> },
   { to: '/tpo/trends', label: 'Market Trends', icon: <TrendingUp className="w-4 h-4" /> },
+  { to: '/tpo/timscdr-about-placement', label: 'About Placement', icon: <Briefcase className="w-4 h-4" /> },
+  { to: '/tpo/timscdr-placements', label: 'TIMSCDR Placements', icon: <Building2 className="w-4 h-4" /> },
+  { to: '/tpo/alumni', label: 'Alumni Hub', icon: <Award className="w-4 h-4" /> },
+  { to: '/tpo/timscdr-activities', label: 'Alumni Activities', icon: <Calendar className="w-4 h-4" /> },
+  { to: '/tpo/timscdr-sync', label: 'TIMSCDR Sync', icon: <RefreshCw className="w-4 h-4" /> },
   { to: '/tpo/notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
   { to: '/tpo/settings', label: 'Settings', icon: <Settings className="w-4 h-4" /> },
 ];
 
 export const ADMIN_PANEL_NAV: NavItem[] = [
   { to: '/admin-panel', label: 'Admin Control Panel', icon: <ShieldCheck className="w-4 h-4" /> },
+  { to: '/admin-panel/timscdr-about-placement', label: 'About Placement', icon: <Briefcase className="w-4 h-4" /> },
+  { to: '/admin-panel/timscdr-placements', label: 'TIMSCDR Placements', icon: <Building2 className="w-4 h-4" /> },
+  { to: '/admin-panel/timscdr-sync', label: 'TIMSCDR Sync', icon: <RefreshCw className="w-4 h-4" /> },
   { to: '/admin-panel/notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
   { to: '/admin-panel/settings', label: 'Account Settings', icon: <Settings className="w-4 h-4" /> },
 ];

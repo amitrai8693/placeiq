@@ -28,6 +28,19 @@ from app.models.recruitment import (
     Job,
     Recruiter,
 )
+from app.models.timscdr import (
+    AlumniAchievement,
+    AlumniActivity,
+    AlumniProfile,
+    AlumniTestimonial,
+    DataSource,
+    OfficialDocument,
+    PlacementRecord,
+    PlacementRecruiter,
+    PlacementStatistic,
+    SyncHistory,
+    TrainingSession,
+)
 from app.models.platform import (
     AlumniStory,
     Announcement,
@@ -84,4 +97,15 @@ __all__ = [
     "Announcement",
     "AuditLog",
     "EmailLog",
+    "PlacementStatistic",
+    "PlacementRecord",
+    "PlacementRecruiter",
+    "AlumniProfile",
+    "AlumniAchievement",
+    "AlumniTestimonial",
+    "AlumniActivity",
+    "TrainingSession",
+    "OfficialDocument",
+    "DataSource",
+    "SyncHistory",
 ]

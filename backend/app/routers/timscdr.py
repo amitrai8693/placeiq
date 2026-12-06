@@ -2,8 +2,9 @@ import os
 import re
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse
+from urllib.parse import urlparse
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -814,8 +815,16 @@ def manual_import_record(
     }
 
 
-DEFAULT_CAMPUS_BG_URL = "https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg"
-ALLOWED_VIDEO_EXTS = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/mp4"}
+DEFAULT_CAMPUS_BG_URL = ""
+ALLOWED_VIDEO_EXTS = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".m4v": "video/mp4",
+    ".ogg": "video/ogg",
+    ".ogv": "video/ogg",
+}
+EMBED_BLOCKED_DOMAINS = ("youtube.com", "youtu.be", "youtube-nocookie.com", "vimeo.com")
 MAX_ALUMNI_VIDEO_BYTES = 50 * 1024 * 1024  # 50 MB
 
 
@@ -826,12 +835,12 @@ class AlumniVideoCreateRequest(BaseModel):
     current_designation: str = Field(default="", max_length=200)
     video_url: str = Field(..., min_length=5, max_length=600)
     poster_url: str = Field(default="", max_length=600)
-    background_image_url: str = Field(default=DEFAULT_CAMPUS_BG_URL, max_length=600)
+    background_image_url: str = Field(default="", max_length=600)
     display_order: int = Field(default=1, ge=1, le=999)
     is_featured: bool = False
     is_active: bool = True
     source_url: str = Field(default="https://www.timscdrmumbai.in/", max_length=500)
-    source_title: str = Field(default="TIMSCDR Official Alumni Video", max_length=255)
+    source_title: str = Field(default="Direct Alumni Video", max_length=255)
 
 
 class AlumniVideoUpdateRequest(BaseModel):
@@ -853,54 +862,39 @@ class AlumniVideoReorderRequest(BaseModel):
     ordered_ids: List[int] = Field(..., min_length=1)
 
 
-def _extract_youtube_id(url: str) -> Optional[str]:
-    m = re.search(
-        r"(?:youtube\.com/(?:watch\?.*?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})",
-        url,
-        re.I,
-    )
-    return m.group(1) if m else None
-
-
-def _extract_vimeo_id(url: str) -> Optional[str]:
-    m = re.search(r"(?:player\.)?vimeo\.com/(?:video/)?(\d+)", url, re.I)
-    return m.group(1) if m else None
-
-
 def _classify_and_validate_video_url(raw_url: str) -> tuple[str, str, str]:
     clean = (raw_url or "").strip()
     if not clean:
         raise AppError(400, "INVALID_VIDEO_URL", "Video URL cannot be empty.")
     low = clean.lower()
-    if not (low.startswith("https://") or low.startswith("http://") or low.startswith("/api/v1/timscdr/alumni-videos/media/")):
-        raise AppError(400, "INVALID_VIDEO_URL", "Video URL must start with https://, http://, or be an uploaded media file.")
-    yt_id = _extract_youtube_id(clean)
-    if yt_id:
-        return "youtube", f"https://www.youtube.com/watch?v={yt_id}", f"https://img.youtube.com/vi/{yt_id}/hqdefault.jpg"
-    vm_id = _extract_vimeo_id(clean)
-    if vm_id:
-        return "vimeo", f"https://vimeo.com/{vm_id}", ""
     if low.startswith("/api/v1/timscdr/alumni-videos/media/"):
         return "uploaded", clean, ""
+
+    if not (low.startswith("https://") or low.startswith("http://")):
+        raise AppError(
+            400,
+            "INVALID_VIDEO_URL",
+            "Video URL must start with https://, http://, or be an uploaded media file.",
+        )
+
+    parsed = urlparse(clean)
+    host = (parsed.hostname or "").lower()
+    if any(dom in host for dom in EMBED_BLOCKED_DOMAINS):
+        raise AppError(
+            400,
+            "UNSUPPORTED_EMBED_SOURCE",
+            "YouTube and Vimeo links are not allowed. Upload an MP4/WebM/MOV/M4V video file or enter a direct video file URL.",
+        )
+
+    ext = os.path.splitext(parsed.path.lower())[1]
+    if ext not in ALLOWED_VIDEO_EXTS:
+        raise AppError(
+            400,
+            "INVALID_VIDEO_URL",
+            "Please enter a direct video file URL ending in .mp4, .webm, .mov, .m4v, or .ogg (or upload a video file).",
+        )
+
     return "mp4", clean, ""
-
-
-def _build_embed_url(video_type: str, video_url: str) -> str:
-    if video_type == "youtube":
-        yt_id = _extract_youtube_id(video_url)
-        if yt_id:
-            return (
-                f"https://www.youtube.com/embed/{yt_id}"
-                f"?autoplay=1&mute=1&loop=1&playlist={yt_id}&controls=0&modestbranding=1&rel=0&playsinline=1&iv_load_policy=3"
-            )
-    if video_type == "vimeo":
-        vm_id = _extract_vimeo_id(video_url)
-        if vm_id:
-            return (
-                f"https://player.vimeo.com/video/{vm_id}"
-                "?autoplay=1&muted=1&loop=1&background=1&controls=0&playsinline=1"
-            )
-    return video_url
 
 
 def _serialize_alumni_video(row: AlumniVideo) -> dict:
@@ -912,9 +906,8 @@ def _serialize_alumni_video(row: AlumniVideo) -> dict:
         "current_designation": row.current_designation,
         "video_type": row.video_type,
         "video_url": row.video_url,
-        "embed_url": _build_embed_url(row.video_type, row.video_url),
         "poster_url": row.poster_url,
-        "background_image_url": row.background_image_url or DEFAULT_CAMPUS_BG_URL,
+        "background_image_url": row.background_image_url or "",
         "display_order": row.display_order,
         "is_featured": bool(row.is_featured),
         "is_active": bool(row.is_active),
@@ -934,18 +927,17 @@ def list_public_alumni_videos(
     ensure_timscdr_seeded(db)
     rows = (
         db.query(AlumniVideo)
-        .filter(AlumniVideo.is_active.is_(True))
+        .filter(AlumniVideo.is_active.is_(True), AlumniVideo.video_type.in_(["mp4", "uploaded"]))
         .order_by(AlumniVideo.is_featured.desc(), AlumniVideo.display_order.asc(), AlumniVideo.id.asc())
         .all()
     )
     return {
-        "campus_background_url": DEFAULT_CAMPUS_BG_URL,
         "items": [_serialize_alumni_video(r) for r in rows],
     }
 
 
 @router.get("/alumni-videos/media/{filename}")
-def stream_uploaded_alumni_video(filename: str):
+def stream_uploaded_alumni_video(filename: str, request: Request):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", filename or ""):
         raise AppError(400, "INVALID_FILENAME", "Invalid video filename")
     settings = get_settings()
@@ -955,7 +947,46 @@ def stream_uploaded_alumni_video(filename: str):
         raise AppError(404, "VIDEO_NOT_FOUND", "Uploaded alumni video not found")
     ext = os.path.splitext(filename)[1].lower()
     media_type = ALLOWED_VIDEO_EXTS.get(ext, "video/mp4")
-    return FileResponse(target, media_type=media_type, filename=filename)
+
+    file_size = os.path.getsize(target)
+    range_header = request.headers.get("range")
+    if range_header:
+        m = re.match(r"bytes=(\d*)-(\d*)", range_header.strip())
+        if m:
+            start_str, end_str = m.groups()
+            start = int(start_str) if start_str else 0
+            end = int(end_str) if end_str else max(0, file_size - 1)
+            end = min(end, file_size - 1)
+            if start > end or start >= file_size:
+                return Response(
+                    status_code=416,
+                    headers={"Content-Range": f"bytes */{file_size}", "Accept-Ranges": "bytes"},
+                )
+            length = end - start + 1
+
+            def _iter_range(chunk_size: int = 65536):
+                remaining = length
+                with open(target, "rb") as fh:
+                    fh.seek(start)
+                    while remaining > 0:
+                        chunk = fh.read(min(chunk_size, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                        yield chunk
+
+            return StreamingResponse(
+                _iter_range(),
+                status_code=206,
+                media_type=media_type,
+                headers={
+                    "Content-Range": f"bytes {start}-{end}/{file_size}",
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": str(length),
+                },
+            )
+
+    return FileResponse(target, media_type=media_type, filename=filename, headers={"Accept-Ranges": "bytes"})
 
 
 @router.get("/admin/alumni-videos")
@@ -966,6 +997,7 @@ def list_admin_alumni_videos(
     ensure_timscdr_seeded(db)
     rows = (
         db.query(AlumniVideo)
+        .filter(AlumniVideo.video_type.in_(["mp4", "uploaded"]))
         .order_by(AlumniVideo.is_featured.desc(), AlumniVideo.display_order.asc(), AlumniVideo.id.asc())
         .all()
     )

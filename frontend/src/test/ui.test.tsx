@@ -862,7 +862,7 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
     });
   });
 
-  it('replaces Overview locked/announcement panels with Meet Our Alumni autoplay showcase and renders Admin video manager', async () => {
+  it('renders centered thick-white-bordered HTML5 alumni video frame without TIMSCDR wrapper or YouTube embeds', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -906,7 +906,6 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
           body = [];
         } else if (url.includes('alumni-videos')) {
           body = {
-            campus_background_url: 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg',
             items: [
               {
                 id: 1,
@@ -916,9 +915,7 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
                 current_designation: 'Official Alumni Showcase',
                 video_type: 'mp4',
                 video_url: 'https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4',
-                embed_url: 'https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4',
                 poster_url: '',
-                background_image_url: 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg',
                 display_order: 1,
                 is_featured: true,
                 is_active: true,
@@ -927,20 +924,18 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
               },
               {
                 id: 2,
-                alumni_name: 'Mr. Nitin Singh',
-                batch_label: 'MCA Batch 2005-2008',
-                current_company: 'L&T Infotech (LTI)',
-                current_designation: 'Process Consultant',
-                video_type: 'youtube',
-                video_url: 'https://www.youtube.com/watch?v=ujCNWbKAlCY',
-                embed_url: 'https://www.youtube.com/embed/ujCNWbKAlCY?autoplay=1&mute=1&loop=1&playlist=ujCNWbKAlCY&controls=0',
+                alumni_name: 'Ms. Uploaded Testimonial',
+                batch_label: 'MCA Batch 2020-2022',
+                current_company: 'TCS',
+                current_designation: 'Systems Engineer',
+                video_type: 'uploaded',
+                video_url: '/api/v1/timscdr/alumni-videos/media/sample_alumni.mp4',
                 poster_url: '',
-                background_image_url: 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg',
                 display_order: 2,
                 is_featured: false,
                 is_active: true,
-                source_url: 'https://www.youtube.com/watch?v=ujCNWbKAlCY',
-                source_title: 'TIMSCDR Official YouTube',
+                source_url: 'https://www.timscdrmumbai.in/',
+                source_title: 'Admin Uploaded Video',
               },
             ],
           };
@@ -962,24 +957,39 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
     );
 
     await waitFor(() => {
-      // Removed old panels completely
+      // Old locked/announcement panels remain removed
       expect(screen.queryByText('Placement Prediction Locked')).not.toBeInTheDocument();
       expect(screen.queryByText('Campus Placement Announcements')).not.toBeInTheDocument();
 
-      // Meet Our Alumni autoplay showcase renders cleanly without controls
+      // External TIMSCDR webpage badge / outer building wrapper / iframes must NOT render
+      expect(screen.queryByText('TIMSCDR Official Showcase')).not.toBeInTheDocument();
+      expect(document.querySelector('iframe')).toBeNull();
+
+      // Native Placel heading + HTML5 video frame render cleanly without controls or YouTube
       expect(screen.getByText('Meet Our Alumni')).toBeInTheDocument();
       const videoEl = screen.getByLabelText('TIMSCDR MCA Alumni Showcase alumni video') as HTMLVideoElement;
       expect(videoEl).toBeInTheDocument();
       expect(videoEl.hasAttribute('controls')).toBe(false);
+      expect(videoEl.hasAttribute('loop')).toBe(true);
+      expect(videoEl.hasAttribute('playsinline')).toBe(true);
+      expect(videoEl).toHaveAttribute('preload', 'metadata');
       expect(videoEl.muted).toBe(true);
-      expect(videoEl).toHaveAttribute('playsinline');
-      expect(screen.getAllByText('TIMSCDR MCA Alumni Showcase').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getAllByText('MCA Program').length).toBeGreaterThanOrEqual(1);
+      expect(videoEl.className).toContain('bg-black');
+      expect(videoEl.className).toContain('object-contain');
 
-      // Admin video manager renders upload, URL, order, and feature controls
+      // Admin video manager supports upload & direct MP4 URL without YouTube/Vimeo mentions
       expect(screen.getByText('Add Meet Our Alumni Video')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Upload Video File' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Move Mr. Nitin Singh up' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Direct MP4 / Video URL' })).toBeInTheDocument();
+      expect(screen.queryByText(/YouTube/i)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Move Ms. Uploaded Testimonial up' })).toBeInTheDocument();
+    });
+
+    // Video error skips cleanly to next playable HTML5 video rather than failing hard
+    const firstVideo = screen.getByLabelText('TIMSCDR MCA Alumni Showcase alumni video');
+    fireEvent.error(firstVideo);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Ms. Uploaded Testimonial alumni video')).toBeInTheDocument();
     });
   });
 });

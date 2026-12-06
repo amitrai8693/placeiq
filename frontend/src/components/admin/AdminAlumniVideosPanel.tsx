@@ -6,20 +6,17 @@ import { apiFetch, getApiBase } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 import { AlumniVideoItem } from '../timscdr/MeetOurAlumniShowcase';
 
-const DEFAULT_BG = 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg';
-
 export const AdminAlumniVideosPanel: React.FC = () => {
   const qc = useQueryClient();
   const { showToast } = useToast();
 
-  const [sourceMode, setSourceMode] = useState<'url' | 'upload'>('url');
+  const [sourceMode, setSourceMode] = useState<'upload' | 'url'>('upload');
   const [form, setForm] = useState({
     alumni_name: '',
     batch_label: 'MCA Alumni',
     current_company: '',
     current_designation: '',
     video_url: '',
-    background_image_url: DEFAULT_BG,
     display_order: 1,
     is_featured: false,
   });
@@ -38,6 +35,18 @@ export const AdminAlumniVideosPanel: React.FC = () => {
     qc.invalidateQueries({ queryKey: ['timscdr-alumni-videos'] });
   };
 
+  const resetForm = (nextOrder: number) => {
+    setForm({
+      alumni_name: '',
+      batch_label: 'MCA Alumni',
+      current_company: '',
+      current_designation: '',
+      video_url: '',
+      display_order: nextOrder,
+      is_featured: false,
+    });
+  };
+
   const createUrlMut = useMutation({
     mutationFn: () =>
       apiFetch<AlumniVideoItem>('/timscdr/admin/alumni-videos', {
@@ -46,31 +55,21 @@ export const AdminAlumniVideosPanel: React.FC = () => {
       }),
     onSuccess: () => {
       invalidateAll();
-      setForm({
-        alumni_name: '',
-        batch_label: 'MCA Alumni',
-        current_company: '',
-        current_designation: '',
-        video_url: '',
-        background_image_url: DEFAULT_BG,
-        display_order: videos.length + 1,
-        is_featured: false,
-      });
-      showToast('Alumni video added to Overview showcase!', 'success');
+      resetForm(videos.length + 1);
+      showToast('Direct alumni video added to Overview showcase!', 'success');
     },
     onError: (err: Error) => showToast(err.message, 'error'),
   });
 
   const uploadMut = useMutation({
     mutationFn: async () => {
-      if (!uploadFile) throw new Error('Please choose a video file (.mp4, .webm, .mov).');
+      if (!uploadFile) throw new Error('Please choose a video file (.mp4, .webm, .mov, .m4v).');
       const fd = new FormData();
       fd.append('file', uploadFile);
       fd.append('alumni_name', form.alumni_name);
       fd.append('batch_label', form.batch_label);
       fd.append('current_company', form.current_company);
       fd.append('current_designation', form.current_designation);
-      fd.append('background_image_url', form.background_image_url || DEFAULT_BG);
       fd.append('display_order', String(form.display_order || 1));
       fd.append('is_featured', String(form.is_featured));
 
@@ -96,16 +95,7 @@ export const AdminAlumniVideosPanel: React.FC = () => {
     onSuccess: () => {
       invalidateAll();
       setUploadFile(null);
-      setForm({
-        alumni_name: '',
-        batch_label: 'MCA Alumni',
-        current_company: '',
-        current_designation: '',
-        video_url: '',
-        background_image_url: DEFAULT_BG,
-        display_order: videos.length + 1,
-        is_featured: false,
-      });
+      resetForm(videos.length + 1);
       showToast('Alumni video uploaded and published!', 'success');
     },
     onError: (err: Error) => showToast(err.message, 'error'),
@@ -166,17 +156,10 @@ export const AdminAlumniVideosPanel: React.FC = () => {
               <Film className="w-5 h-5 text-accent" /> Add Meet Our Alumni Video
             </h2>
             <p className="text-xs text-muted mt-0.5">
-              Upload an MP4/WebM video or link a YouTube/Vimeo alumni video for the Overview showcase.
+              Upload an alumni MP4/WebM video file or add a direct MP4 video URL for HTML5 playback on Overview.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant={sourceMode === 'url' ? 'primary' : 'secondary'}
-              onClick={() => setSourceMode('url')}
-            >
-              YouTube / Vimeo / URL
-            </Button>
             <Button
               size="sm"
               variant={sourceMode === 'upload' ? 'primary' : 'secondary'}
@@ -184,6 +167,13 @@ export const AdminAlumniVideosPanel: React.FC = () => {
               icon={<Upload className="w-3.5 h-3.5" />}
             >
               Upload Video File
+            </Button>
+            <Button
+              size="sm"
+              variant={sourceMode === 'url' ? 'primary' : 'secondary'}
+              onClick={() => setSourceMode('url')}
+            >
+              Direct MP4 / Video URL
             </Button>
           </div>
         </div>
@@ -207,8 +197,8 @@ export const AdminAlumniVideosPanel: React.FC = () => {
             required
           />
           <Input
-            label="MCA Graduation Batch"
-            placeholder="e.g. MCA Batch 2005-2008"
+            label="Graduation Batch"
+            placeholder="e.g. MCA Batch 2020-2022"
             value={form.batch_label}
             onChange={(e) => setForm({ ...form, batch_label: e.target.value })}
             required
@@ -226,32 +216,28 @@ export const AdminAlumniVideosPanel: React.FC = () => {
             onChange={(e) => setForm({ ...form, current_designation: e.target.value })}
           />
 
-          {sourceMode === 'url' ? (
-            <Input
-              label="Video URL (YouTube, Vimeo, or MP4)"
-              placeholder="https://www.youtube.com/watch?v=... or https://.../video.mp4"
-              value={form.video_url}
-              onChange={(e) => setForm({ ...form, video_url: e.target.value })}
-              required
-            />
-          ) : (
-            <label className="flex flex-col gap-1.5 text-xs font-display font-bold">
-              <span>Upload Video File (.mp4, .webm, .mov, max 50 MB)</span>
+          {sourceMode === 'upload' ? (
+            <label className="flex flex-col gap-1.5 text-xs font-display font-bold md:col-span-2">
+              <span>Upload Alumni Video File (.mp4, .webm, .mov, .m4v, max 50 MB)</span>
               <input
                 type="file"
-                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v,.ogg"
                 onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
                 className="min-h-[42px] px-3 py-2 rounded-[12px] bg-surface nb-border text-xs"
                 required
               />
             </label>
+          ) : (
+            <div className="md:col-span-2">
+              <Input
+                label="Direct Video URL (.mp4, .webm, .mov, .m4v, .ogg)"
+                placeholder="https://example.com/alumni-testimonial.mp4"
+                value={form.video_url}
+                onChange={(e) => setForm({ ...form, video_url: e.target.value })}
+                required
+              />
+            </div>
           )}
-
-          <Input
-            label="Campus Background Image URL"
-            value={form.background_image_url}
-            onChange={(e) => setForm({ ...form, background_image_url: e.target.value })}
-          />
 
           <div className="flex flex-wrap items-center gap-4 md:col-span-2">
             <div className="w-32">
@@ -270,7 +256,7 @@ export const AdminAlumniVideosPanel: React.FC = () => {
                 onChange={(e) => setForm({ ...form, is_featured: e.target.checked })}
                 className="w-4 h-4 accent-[#C8173F]"
               />
-              <span>Featured Alumni (Shown First)</span>
+              <span>Featured Video (Shown First)</span>
             </label>
             <div className="ml-auto mt-4">
               <Button
@@ -288,7 +274,7 @@ export const AdminAlumniVideosPanel: React.FC = () => {
       <Card className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h3 className="font-display font-extrabold text-base">Manage Showcase Videos ({videos.length})</h3>
-          <Badge variant="neutral">Auto-cycles on Student Overview</Badge>
+          <Badge variant="neutral">HTML5 Autoplay on Student Overview</Badge>
         </div>
         {videos.length === 0 ? (
           <p className="text-xs text-muted py-4">No alumni videos configured yet.</p>
@@ -377,7 +363,6 @@ export const AdminAlumniVideosPanel: React.FC = () => {
                   current_company: editing.current_company,
                   current_designation: editing.current_designation,
                   video_url: editing.video_url,
-                  background_image_url: editing.background_image_url,
                   display_order: editing.display_order,
                   is_featured: editing.is_featured,
                   is_active: editing.is_active,
@@ -393,7 +378,7 @@ export const AdminAlumniVideosPanel: React.FC = () => {
               required
             />
             <Input
-              label="MCA Batch"
+              label="Graduation Batch"
               value={editing.batch_label}
               onChange={(e) => setEditing({ ...editing, batch_label: e.target.value })}
               required
@@ -409,15 +394,10 @@ export const AdminAlumniVideosPanel: React.FC = () => {
               onChange={(e) => setEditing({ ...editing, current_designation: e.target.value })}
             />
             <Input
-              label="Video URL"
+              label="Direct Video URL"
               value={editing.video_url}
               onChange={(e) => setEditing({ ...editing, video_url: e.target.value })}
               required
-            />
-            <Input
-              label="Campus Background Image URL"
-              value={editing.background_image_url}
-              onChange={(e) => setEditing({ ...editing, background_image_url: e.target.value })}
             />
             <div className="flex flex-wrap items-center gap-4">
               <label className="flex items-center gap-2 text-xs font-display font-bold cursor-pointer">

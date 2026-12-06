@@ -284,20 +284,36 @@ def test_timscdr_live_sync_detects_new_records_and_logs_errors(client: TestClien
 
 
 def test_timscdr_alumni_videos_and_admin_crud(client: TestClient, tokens: dict):
-    # Student can read seeded official TIMSCDR videos, not admin management routes
+    # Student can read seeded direct MP4 TIMSCDR video only (zero YouTube/Vimeo embeds)
     pub = client.get("/api/v1/timscdr/alumni-videos", headers=tokens["student"])
     assert pub.status_code == 200, pub.text
     items = pub.json()["items"]
-    assert len(items) >= 2
+    assert len(items) >= 1
     assert items[0]["video_url"] == "https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4"
+    assert items[0]["video_type"] == "mp4"
     assert items[0]["is_featured"] is True
-    assert items[1]["alumni_name"] == "Mr. Nitin Singh"
-    assert "youtube.com/embed/ujCNWbKAlCY" in items[1]["embed_url"]
-    assert "autoplay=1" in items[1]["embed_url"] and "mute=1" in items[1]["embed_url"]
+    assert all(it["video_type"] in ("mp4", "uploaded") for it in items)
 
     assert client.get("/api/v1/timscdr/admin/alumni-videos", headers=tokens["student"]).status_code == 403
 
-    # Admin adds a Vimeo URL video
+    # YouTube, Vimeo, and non-video webpage URLs must be rejected
+    for bad_url in (
+        "https://www.youtube.com/watch?v=ujCNWbKAlCY",
+        "https://vimeo.com/76979871",
+        "https://www.timscdrmumbai.in/alumni-testimonials/",
+    ):
+        bad = client.post(
+            "/api/v1/timscdr/admin/alumni-videos",
+            headers=tokens["admin"],
+            json={
+                "alumni_name": "Invalid Source Test",
+                "batch_label": "MCA Batch 2020-2022",
+                "video_url": bad_url,
+            },
+        )
+        assert bad.status_code == 400, bad.text
+
+    # Admin adds a direct MP4 URL video
     cr = client.post(
         "/api/v1/timscdr/admin/alumni-videos",
         headers=tokens["admin"],
@@ -306,35 +322,43 @@ def test_timscdr_alumni_videos_and_admin_crud(client: TestClient, tokens: dict):
             "batch_label": "MCA Batch 2018-2021",
             "current_company": "Capgemini",
             "current_designation": "Senior Software Engineer",
-            "video_url": "https://vimeo.com/76979871",
-            "display_order": 3,
+            "video_url": "https://www.timscdrmumbai.in/videos/priya-testimonial.mp4",
+            "display_order": 2,
             "is_featured": False,
         },
     )
     assert cr.status_code == 201, cr.text
     vid_id = cr.json()["id"]
-    assert cr.json()["video_type"] == "vimeo"
-    assert "player.vimeo.com/video/76979871" in cr.json()["embed_url"]
+    assert cr.json()["video_type"] == "mp4"
+    assert cr.json()["video_url"].endswith(".mp4")
 
-    # Admin uploads an MP4 video file & stream endpoint serves it
+    # Admin uploads an MP4 video file & stream endpoint supports HTTP Range requests
+    sample_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
     up = client.post(
         "/api/v1/timscdr/admin/alumni-videos/upload",
         headers=tokens["admin"],
-        files={"file": ("alumni_demo.mp4", b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom", "video/mp4")},
+        files={"file": ("alumni_demo.mp4", sample_bytes, "video/mp4")},
         data={
             "alumni_name": "Mr. Aarav Uploaded",
             "batch_label": "MCA Batch 2020-2022",
             "current_company": "TCS",
             "current_designation": "Systems Engineer",
-            "display_order": 4,
+            "display_order": 3,
             "is_featured": "false",
         },
     )
     assert up.status_code == 201, up.text
     up_id = up.json()["id"]
     assert up.json()["video_type"] == "uploaded"
+
     stream = client.get(up.json()["video_url"])
     assert stream.status_code == 200
+    assert stream.headers.get("accept-ranges") == "bytes"
+
+    partial = client.get(up.json()["video_url"], headers={"Range": "bytes=0-7"})
+    assert partial.status_code == 206
+    assert partial.headers.get("content-range") == f"bytes 0-7/{len(sample_bytes)}"
+    assert partial.content == sample_bytes[:8]
 
     # Admin updates featured status & reorders
     ed = client.patch(
@@ -349,7 +373,7 @@ def test_timscdr_alumni_videos_and_admin_crud(client: TestClient, tokens: dict):
     ro = client.patch(
         "/api/v1/timscdr/admin/alumni-videos/reorder",
         headers=tokens["admin"],
-        json={"ordered_ids": [up_id, vid_id, items[0]["id"], items[1]["id"]]},
+        json={"ordered_ids": [up_id, vid_id, items[0]["id"]]},
     )
     assert ro.status_code == 200
 

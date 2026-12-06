@@ -249,37 +249,231 @@ def get_interview_questions(role: str, difficulty: str) -> List[Dict[str, str]]:
     ]
 
 
+def _interview_language_note(language: str) -> str:
+    code = (language or "auto").strip().lower()
+    if code == "auto":
+        return "Detect whether the candidate answered in English, Hindi, Marathi, or Hinglish, preserve the original meaning, and write strengths, improvements, sample_answer, and follow_up_question in that same language."
+    if code == "hinglish":
+        return "Evaluate fairly preserving the original Hinglish meaning, and write strengths, improvements, sample_answer, and follow_up_question in natural Hinglish (Roman script)."
+    label = LANGUAGE_MAP.get(code, "English")
+    return f"Evaluate fairly preserving the candidate's original meaning, and write strengths, improvements, sample_answer, and follow_up_question in {label}."
+
+
+async def generate_interview_questions_with_gemini(
+    role: str,
+    difficulty: str,
+    *,
+    language: str = "auto",
+) -> List[Dict[str, str]]:
+    api_key = get_gemini_api_key()
+    if not api_key:
+        return get_interview_questions(role, difficulty)
+    try:
+        models_info = await resolve_gemini_models(api_key)
+        client = create_genai_client(api_key)
+        lang_code = (language or "auto").strip().lower()
+        lang_hint = (
+            "English"
+            if lang_code in ("auto", "en")
+            else "natural Hinglish (Roman script)"
+            if lang_code == "hinglish"
+            else LANGUAGE_MAP.get(lang_code, "English")
+        )
+        prompt = (
+            f"Create 4 realistic campus placement mock interview questions for role '{role}' at '{difficulty}' difficulty, "
+            f"written clearly in {lang_hint}. Return ONLY a JSON array of 4 objects in order: "
+            "2 with category 'Technical', 1 with category 'Behavioral', 1 with category 'HR'. "
+            "Each object must have keys: category, question."
+        )
+        resp = await client.aio.models.generate_content(
+            model=models_info["text_model"],
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.5,
+                max_output_tokens=2048,
+                response_mime_type="application/json",
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
+            ),
+        )
+        txt = resp.text or ""
+        match = re.search(r"\[.*\]", txt, re.S)
+        if match:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, list) and len(parsed) == 4 and all(
+                isinstance(x, dict) and x.get("category") and x.get("question") for x in parsed
+            ):
+                return [{"category": str(x["category"]), "question": str(x["question"]).strip()} for x in parsed]
+    except Exception:
+        pass
+    return get_interview_questions(role, difficulty)
+
+
+async def transcribe_interview_audio(
+    audio_bytes: bytes,
+    mime_type: str,
+    *,
+    language: str = "auto",
+    question: str = "",
+) -> Dict[str, Any]:
+    if not audio_bytes:
+        raise AppError(400, "EMPTY_AUDIO", "Recorded audio is empty. Please speak clearly and try again.")
+    api_key = require_gemini_api_key()
+    models_info = await resolve_gemini_models(api_key)
+    clean_mime = (mime_type or "audio/webm").split(";", 1)[0].strip().lower()
+    if not clean_mime.startswith("audio/"):
+        clean_mime = "audio/webm"
+
+    # Short-circuit completely silent PCM WAV clips without calling Gemini
+    if clean_mime == "audio/wav" and len(audio_bytes) > 44:
+        try:
+            import io
+            import struct
+            import wave
+
+            with wave.open(io.BytesIO(audio_bytes), "rb") as w:
+                if w.getsampwidth() == 2:
+                    frames = w.readframes(w.getnframes())
+                    if frames:
+                        samples = struct.unpack(f"<{len(frames) // 2}h", frames)
+                        if max(abs(s) for s in samples) < 120:
+                            return {
+                                "transcript": "",
+                                "detected_language": "none",
+                                "engine": f"gemini:{models_info['text_model']}",
+                            }
+        except Exception:
+            pass
+
+    lang_code = (language or "auto").strip().lower()
+    if lang_code == "auto":
+        lang_instruction = (
+            "Automatically detect whether the candidate is speaking English, Hindi (Devanagari), "
+            "Marathi (Devanagari), or Hinglish (Roman-script Hindi + English technical terms) and transcribe in that matching script."
+        )
+    elif lang_code == "hinglish":
+        lang_instruction = "Transcribe Hinglish accurately in Roman script, preserving Hindi phrases and English technical terms."
+    else:
+        lang_label = LANGUAGE_MAP.get(lang_code, "English")
+        lang_instruction = f"The candidate selected {lang_label}. Transcribe accurately in {lang_label} script/spelling while keeping technical terms accurate."
+
+    prompt = (
+        "You are a strict verbatim speech-to-text transcriber. Listen ONLY to the attached audio file. "
+        f"{lang_instruction}\n"
+        "CRITICAL RULES:\n"
+        "- Transcribe ONLY words actually spoken in the audio with accurate punctuation.\n"
+        "- If the audio is silent, contains only background noise/clicks/breathing, or has no intelligible spoken words, you MUST return {\"transcript\": \"\", \"detected_language\": \"none\"}.\n"
+        "- NEVER invent, fabricate, guess, or generate synthetic interview sentences.\n"
+        'Return ONLY valid JSON: {"transcript": "...", "detected_language": "en|hi|mr|hinglish|none"}'
+    )
+    _ = question  # Do not bias silent-audio transcription with question text
+    try:
+        client = create_genai_client(api_key)
+        resp = await client.aio.models.generate_content(
+            model=models_info["text_model"],
+            contents=[
+                types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime),
+                prompt,
+            ],
+            config=types.GenerateContentConfig(
+                temperature=0.0,
+                max_output_tokens=2048,
+                response_mime_type="application/json",
+                thinking_config=types.ThinkingConfig(thinking_budget=0),
+            ),
+        )
+        raw = (resp.text or "").strip()
+        transcript = ""
+        detected = lang_code
+        match = re.search(r"\{.*\}", raw, re.S)
+        if match:
+            try:
+                parsed = json.loads(match.group(0))
+                transcript = str(parsed.get("transcript") or "").strip()
+                detected = str(parsed.get("detected_language") or lang_code).strip()
+            except Exception:
+                transcript = raw
+        elif raw and not raw.startswith("{"):
+            transcript = raw
+        return {
+            "transcript": transcript,
+            "detected_language": detected,
+            "engine": f"gemini:{models_info['text_model']}",
+        }
+    except AppError:
+        raise
+    except Exception as exc:
+        raise sanitize_gemini_error(exc, api_key)
+
+
 async def evaluate_interview_answer(
     role: str,
     difficulty: str,
     category: str,
     question: str,
     answer: str,
+    *,
+    language: str = "auto",
+    prior_turns: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     api_key = get_gemini_api_key()
     if api_key:
+        models_info = await resolve_gemini_models(api_key)
+        client = create_genai_client(api_key)
+        prior_summary = ""
+        if prior_turns:
+            answered_prior = [t for t in prior_turns if t.get("answer")]
+            if answered_prior:
+                lines = [
+                    f"- Q{t.get('index', 0) + 1} ({t.get('category', '')}): {t.get('question', '')} -> Candidate said: {str(t.get('answer', ''))[:180]}"
+                    for t in answered_prior[-3:]
+                ]
+                prior_summary = "\nPrevious Interview Context:\n" + "\n".join(lines)
+
+        lang_note = _interview_language_note(language)
+        prompt = (
+            f"You are a senior technical & HR interviewer evaluating a candidate for {role} ({difficulty} level). "
+            f"Round Category: {category}.\n"
+            f"Question: {question}\n"
+            f"Candidate Spoken/Submitted Answer: {answer}\n"
+            f"{prior_summary}\n\n"
+            f"Evaluation Instructions:\n- {lang_note}\n"
+            "- Evaluate the actual substance of the answer fairly.\n"
+            "- Generate one sharp, relevant follow-up question tailored directly to what the candidate said.\n"
+            "Return ONLY valid JSON with keys: "
+            "score (number 1 to 10), "
+            "strengths (array of 2 concise strings), "
+            "improvements (array of 2 concise strings), "
+            "sample_answer (concise ideal answer string), "
+            "follow_up_question (single relevant follow-up question string)."
+        )
         try:
-            models_info = await resolve_gemini_models(api_key)
-            client = create_genai_client(api_key)
-            prompt = (
-                f"You are a senior technical interviewer evaluating a candidate for {role} ({difficulty}). "
-                f"Category: {category}. Question: {question}\nCandidate Answer: {answer}\n"
-                "Return JSON with keys: score (1-10 number), strengths (list of 2 strings), "
-                "improvements (list of 2 strings), sample_answer (concise ideal answer string)."
-            )
             resp = await client.aio.models.generate_content(
                 model=models_info["text_model"],
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.3, max_output_tokens=600),
+                config=types.GenerateContentConfig(
+                    temperature=0.3,
+                    max_output_tokens=2048,
+                    response_mime_type="application/json",
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                ),
             )
             txt = resp.text or ""
             match = re.search(r"\{.*\}", txt, re.S)
             if match:
                 parsed = json.loads(match.group(0))
-                parsed["engine"] = f"gemini:{models_info['text_model']}"
-                return parsed
-        except Exception:
-            pass
+                score_val = round(min(10.0, max(1.0, float(parsed.get("score", 6.0)))), 1)
+                return {
+                    "score": score_val,
+                    "strengths": [str(s) for s in (parsed.get("strengths") or [])[:3]] or ["Clear attempt at answering the question."],
+                    "improvements": [str(s) for s in (parsed.get("improvements") or [])[:3]] or ["Add concrete trade-offs and measurable outcomes."],
+                    "sample_answer": str(parsed.get("sample_answer") or "").strip(),
+                    "follow_up_question": str(parsed.get("follow_up_question") or "").strip(),
+                    "engine": f"gemini:{models_info['text_model']}",
+                }
+        except AppError:
+            raise
+        except Exception as exc:
+            raise sanitize_gemini_error(exc, api_key)
 
     # Deterministic Mock AI Evaluation Engine (when Gemini is not configured for Mock Interview page)
     words = re.findall(r"\b\w+\b", answer or "")
@@ -327,6 +521,7 @@ async def evaluate_interview_answer(
         "strengths": strengths,
         "improvements": improvements,
         "sample_answer": sample,
+        "follow_up_question": f"Can you share a real example or edge case from your {role} work related to this answer?",
         "engine": "mock-ai-engine (set GEMINI_API_KEY for live LLM)",
     }
 

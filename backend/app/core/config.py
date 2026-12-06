@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.5-flash"
     GEMINI_LIVE_MODEL: str = "gemini-3.1-flash-live-preview"
-    GEMINI_MAX_OUTPUT_TOKENS: int = 1024
+    GEMINI_MAX_OUTPUT_TOKENS: int = 2048
     GEMINI_VOICE_MAX_SESSION_SECONDS: int = 600
 
     ML_MODEL_DIR: str = os.path.abspath(

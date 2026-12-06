@@ -14,7 +14,14 @@ import { PredictionPage } from '../pages/student/PredictionPage';
 import { StudentOverviewPage } from '../pages/student/StudentOverviewPage';
 import { JobsPage } from '../pages/student/JobsPage';
 import { ApplicationsPage } from '../pages/student/ApplicationsPage';
+import { MockInterviewPage } from '../pages/student/MockInterviewPage';
 import { CareerChatbotWidget } from '../components/chat/CareerChatbotWidget';
+import {
+  extractRecognitionSegments,
+  mapMicrophoneError,
+  mapSpeechError,
+  mergeTranscriptSegment,
+} from '../lib/interviewSpeech';
 import { ToastProvider } from '../context/ToastContext';
 import { AccessibilityProvider, useAccessibility } from '../context/AccessibilityContext';
 
@@ -630,6 +637,206 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Live audio waveform')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Start Voice Conversation/i })).toBeInTheDocument();
+    });
+  });
+
+  it('handles Mock Interview voice recognition, pauses, deduplication, fallback, errors, and submission flow', async () => {
+    // 1. Speech utility unit assertions (short/long/pauses/duplicates/errors)
+    expect(mergeTranscriptSegment('Built FastAPI services', 'services with PostgreSQL and caching.')).toBe(
+      'Built FastAPI services with PostgreSQL and caching.'
+    );
+    expect(mergeTranscriptSegment('Mera project React pe hai', 'Mera project React pe hai aur fast hai.')).toBe(
+      'Mera project React pe hai aur fast hai.'
+    );
+    const segs = extractRecognitionSegments([
+      { isFinal: true, length: 1, 0: { transcript: 'First sentence complete.' } },
+      { isFinal: false, length: 1, 0: { transcript: 'still speaking now' } },
+    ]);
+    expect(segs.finalText).toBe('First sentence complete.');
+    expect(segs.interimText).toBe('still speaking now');
+    expect(mapMicrophoneError({ name: 'NotAllowedError' })).toContain('Microphone permission denied');
+    expect(mapSpeechError('no-speech').ignore).toBe(true);
+    expect(mapSpeechError('network').useAudioFallback).toBe(true);
+
+    // 2. Mock Web Speech + MediaDevices + API for component workflow
+    const fakeTrack = { stop: vi.fn(), onended: null as null | (() => void) };
+    const fakeStream = { getTracks: () => [fakeTrack], getAudioTracks: () => [fakeTrack] };
+    const getUserMediaMock = vi
+      .fn()
+      .mockRejectedValueOnce({ name: 'NotAllowedError' })
+      .mockResolvedValue(fakeStream);
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: getUserMediaMock },
+    });
+
+    const createdRecognitions: Array<{
+      continuous: boolean;
+      interimResults: boolean;
+      lang: string;
+      onresult: ((ev: unknown) => void) | null;
+      onerror: ((ev: unknown) => void) | null;
+      onend: (() => void) | null;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+      abort: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class FakeSpeechRecognition {
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 1;
+      lang = 'en-US';
+      onresult: ((ev: unknown) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start = vi.fn();
+      stop = vi.fn();
+      abort = vi.fn();
+      constructor() {
+        createdRecognitions.push(this);
+      }
+    }
+
+    vi.stubGlobal('SpeechRecognition', FakeSpeechRecognition);
+
+    const submittedAnswers: Array<{ question_index: number; answer: string; language: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/interviews/history')) {
+          return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (url.includes('/interviews/start')) {
+          return new Response(
+            JSON.stringify({
+              id: 77,
+              role: 'Software Development Engineer',
+              difficulty: 'Medium',
+              score: 0,
+              feedback: { status: 'in_progress', language: 'hi', category_scores: [] },
+              transcript: [
+                { index: 0, category: 'Technical', question: 'Explain database indexing.', answer: null, evaluation: null },
+                { index: 1, category: 'HR', question: 'Tell me about yourself.', answer: null, evaluation: null },
+              ],
+            }),
+            { status: 201, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.includes('/interviews/77/answer')) {
+          const body = JSON.parse(String(init?.body || '{}'));
+          submittedAnswers.push(body);
+          return new Response(
+            JSON.stringify({
+              id: 77,
+              role: 'Software Development Engineer',
+              difficulty: 'Medium',
+              score: 8.5,
+              feedback: { status: 'in_progress', language: body.language, category_scores: [{ category: 'Technical', score: 8.5 }] },
+              transcript: [
+                {
+                  index: 0,
+                  category: 'Technical',
+                  question: 'Explain database indexing.',
+                  answer: body.answer,
+                  evaluation: {
+                    score: 8.5,
+                    strengths: ['Clear B-tree trade-offs.'],
+                    improvements: ['Mention write amplification.'],
+                    sample_answer: 'Indexes speed up reads using B-trees while slightly slowing writes.',
+                    follow_up_question: 'When would you choose a composite index?',
+                    engine: 'gemini:gemini-3.5-flash',
+                  },
+                },
+                { index: 1, category: 'HR', question: 'Tell me about yourself.', answer: null, evaluation: null },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ToastProvider>
+            <MockInterviewPage />
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Explain database indexing.')).toBeInTheDocument();
+    });
+
+    // 3. First mic click triggers permission denied cleanly + Retry button appears
+    fireEvent.click(screen.getByRole('button', { name: 'Start Recording' }));
+    await waitFor(() => {
+      expect(screen.getAllByText(/Microphone permission denied/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    });
+
+    // 4. Retry succeeds -> starts continuous interim speech recognition
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => {
+      expect(createdRecognitions.length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByRole('button', { name: 'Stop Recording' })).toBeInTheDocument();
+    });
+
+    const rec1 = createdRecognitions[0];
+    expect(rec1.continuous).toBe(true);
+    expect(rec1.interimResults).toBe(true);
+
+    // Emit interim + final spoken words
+    rec1.onresult?.({
+      results: [
+        { isFinal: true, length: 1, 0: { transcript: 'B-tree index speeds up lookups.' } },
+        { isFinal: false, length: 1, 0: { transcript: 'writes become slightly slower' } },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Hearing \(Interim\):/i)).toBeInTheDocument();
+      expect(screen.getByDisplayValue('B-tree index speeds up lookups.')).toBeInTheDocument();
+    });
+
+    // Simulate pause -> rec1.onend fires -> must preserve prior final text & stay recording
+    rec1.onend?.();
+    await waitFor(() => {
+      expect(createdRecognitions.length).toBeGreaterThanOrEqual(2);
+    }, { timeout: 1000 });
+
+    const rec2 = createdRecognitions[1];
+    rec2.onresult?.({
+      results: [{ isFinal: true, length: 1, 0: { transcript: 'It adds minor write overhead.' } }],
+    });
+
+    // Stop recording & allow manual editing before submit
+    fireEvent.click(screen.getByRole('button', { name: 'Stop Recording' }));
+
+    const textarea = screen.getByLabelText(/Your Response/i) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(textarea.value).toContain('B-tree index speeds up lookups.');
+      expect(textarea.value).toContain('It adds minor write overhead.');
+    });
+
+    // Switch to typing to refine answer, then submit
+    fireEvent.change(textarea, { target: { value: `${textarea.value} Tested with SQL.` } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit & Evaluate Answer/i }));
+
+    await waitFor(() => {
+      expect(submittedAnswers.length).toBe(1);
+      expect(submittedAnswers[0].question_index).toBe(0);
+      expect(screen.getByText('Tell me about yourself.')).toBeInTheDocument();
+      expect(screen.getByText(/When would you choose a composite index\?/i)).toBeInTheDocument();
     });
   });
 });

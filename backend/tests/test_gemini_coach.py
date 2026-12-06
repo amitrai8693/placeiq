@@ -325,3 +325,156 @@ def test_live_voice_session_security_and_websocket_relay(client: TestClient, mon
     hist = client.get("/api/v1/chat/history", headers=headers).json()
     assert any("Namaste coach" in m["content"] for m in hist)
     assert any("Bilkul!" in m["content"] for m in hist)
+
+
+def test_mock_interview_multilingual_transcription_eval_and_guards(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    tok = _register_and_login_student(client)
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-interview-key")
+    ai_service._MODEL_DISCOVERY_CACHE.clear()
+
+    async def fake_resolve(_api_key=None):
+        return {
+            "configured": True,
+            "text_model": "gemini-3.5-flash",
+            "live_model": "gemini-3.1-flash-live-preview",
+            "voice_supported": True,
+            "discovered": True,
+        }
+
+    monkeypatch.setattr(ai_service, "resolve_gemini_models", fake_resolve)
+
+    eval_prompts = []
+
+    class FakeInterviewModels:
+        async def generate_content(self, *, model, contents, config=None):
+            # Question generation
+            if isinstance(contents, str) and "Return ONLY a JSON array of 4 objects" in contents:
+                return SimpleNamespace(
+                    text=json.dumps(
+                        [
+                            {"category": "Technical", "question": "Explain REST vs GraphQL."},
+                            {"category": "Technical", "question": "How do database indexes work?"},
+                            {"category": "Behavioral", "question": "Tell me about a tough bug you fixed."},
+                            {"category": "HR", "question": "Why do you want to join this company?"},
+                        ]
+                    )
+                )
+            # Audio transcription
+            if isinstance(contents, list):
+                part_bytes = getattr(getattr(contents[0], "inline_data", None), "data", b"")
+                prompt_str = str(contents[1])
+                if part_bytes == b"NOISE_ONLY" * 40:
+                    return SimpleNamespace(text='{"transcript": "", "detected_language": "none"}')
+                if "Hinglish" in prompt_str:
+                    return SimpleNamespace(text='{"transcript": "REST uses resource endpoints while GraphQL uses a single query schema.", "detected_language": "hinglish"}')
+                if "Hindi" in prompt_str:
+                    return SimpleNamespace(text='{"transcript": "मैंने अपने प्रोजेक्ट में FastAPI और PostgreSQL इस्तेमाल किया।", "detected_language": "hi"}')
+                return SimpleNamespace(text='{"transcript": "REST uses resource endpoints while GraphQL uses a single query schema.", "detected_language": "en"}')
+            # Answer evaluation
+            eval_prompts.append(str(contents))
+            return SimpleNamespace(
+                text=json.dumps(
+                    {
+                        "score": 8.5,
+                        "strengths": ["Clear explanation with accurate trade-offs.", "Good practical focus."],
+                        "improvements": ["Add a concrete latency or payload example.", "Mention caching behavior."],
+                        "sample_answer": "REST fits cacheable resource APIs while GraphQL avoids over-fetching for complex UIs.",
+                        "follow_up_question": "How would you handle N+1 queries in GraphQL?",
+                    }
+                )
+            )
+
+    fake_client = SimpleNamespace(aio=SimpleNamespace(models=FakeInterviewModels()))
+    monkeypatch.setattr(ai_service, "create_genai_client", lambda *_a, **_kw: fake_client)
+
+    # 1. Start interview in Hinglish
+    start_res = client.post(
+        "/api/v1/interviews/start",
+        headers=headers,
+        json={"role": "Backend Engineer", "difficulty": "Medium", "language": "hinglish"},
+    )
+    assert start_res.status_code == 201, start_res.text
+    sess = start_res.json()
+    assert len(sess["transcript"]) == 4
+    assert sess["feedback"]["language"] == "hinglish"
+    interview_id = sess["id"]
+
+    # 2. Empty audio rejected with 400 EMPTY_AUDIO
+    empty_up = client.post(
+        "/api/v1/interviews/transcribe",
+        headers=headers,
+        files={"audio": ("empty.webm", b"", "audio/webm")},
+        data={"language": "auto", "question": "Explain REST vs GraphQL."},
+    )
+    assert empty_up.status_code == 400
+    assert empty_up.json()["code"] == "EMPTY_AUDIO"
+
+    # 3. Gemini audio transcription fallback (Hindi + Hinglish + noisy silence)
+    tr_ok = client.post(
+        "/api/v1/interviews/transcribe",
+        headers=headers,
+        files={"audio": ("ans.webm", b"WEBM_FAKE_BYTES" * 40, "audio/webm")},
+        data={"language": "hinglish", "question": "Explain REST vs GraphQL."},
+    )
+    assert tr_ok.status_code == 200
+    assert "GraphQL" in tr_ok.json()["transcript"]
+
+    tr_hi = client.post(
+        "/api/v1/interviews/transcribe",
+        headers=headers,
+        files={"audio": ("hi.webm", b"WEBM_FAKE_BYTES" * 40, "audio/webm")},
+        data={"language": "hi", "question": "How do database indexes work?"},
+    )
+    assert tr_hi.status_code == 200
+    assert "FastAPI" in tr_hi.json()["transcript"]
+
+    tr_noise = client.post(
+        "/api/v1/interviews/transcribe",
+        headers=headers,
+        files={"audio": ("noise.webm", b"NOISE_ONLY" * 40, "audio/webm")},
+        data={"language": "auto", "question": "Explain REST vs GraphQL."},
+    )
+    assert tr_noise.status_code == 200
+    assert tr_noise.json()["transcript"] == ""
+
+    # 4. Empty/too-short answer rejected with 400 EMPTY_ANSWER
+    short_res = client.post(
+        f"/api/v1/interviews/{interview_id}/answer",
+        headers=headers,
+        json={"question_index": 0, "answer": "   ok  "},
+    )
+    assert short_res.status_code == 400
+    assert short_res.json()["code"] == "EMPTY_ANSWER"
+
+    # 5. Submit spoken/edited answer for Q1 -> gets evaluation + follow_up_question
+    ans0 = client.post(
+        f"/api/v1/interviews/{interview_id}/answer",
+        headers=headers,
+        json={"question_index": 0, "answer": tr_ok.json()["transcript"], "language": "hinglish"},
+    )
+    assert ans0.status_code == 200
+    d0 = ans0.json()
+    assert d0["transcript"][0]["evaluation"]["score"] == 8.5
+    assert "N+1 queries" in d0["transcript"][0]["evaluation"]["follow_up_question"]
+    assert d0["transcript"][1]["answer"] is None
+
+    # 6. Duplicate submission on Q1 blocked with 409 ALREADY_ANSWERED
+    dup0 = client.post(
+        f"/api/v1/interviews/{interview_id}/answer",
+        headers=headers,
+        json={"question_index": 0, "answer": "Duplicate attempt on already answered question"},
+    )
+    assert dup0.status_code == 409
+    assert dup0.json()["code"] == "ALREADY_ANSWERED"
+
+    # 7. Submit Q2 in Hindi -> prior Q1 context passed to Gemini evaluator
+    ans1 = client.post(
+        f"/api/v1/interviews/{interview_id}/answer",
+        headers=headers,
+        json={"question_index": 1, "answer": tr_hi.json()["transcript"], "language": "hi"},
+    )
+    assert ans1.status_code == 200
+    assert "Previous Interview Context" in eval_prompts[-1]
+    assert "Explain REST vs GraphQL" in eval_prompts[-1]

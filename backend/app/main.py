@@ -113,5 +113,11 @@ app.include_router(timscdr.router, prefix="/api/v1")
 
 
 @app.get("/health")
+@app.get("/api/v1/health")
 def health():
-    return {"status": "ok", "app": settings.APP_NAME, "environment": settings.effective_env}
+    return {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "environment": settings.effective_env,
+        "database": "postgres" if not settings.effective_database_url.startswith("sqlite") else "sqlite",
+    }

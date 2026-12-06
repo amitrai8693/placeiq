@@ -15,8 +15,8 @@ import {
   FileCheck2,
   FileText,
   Gauge,
+  Home,
   Layers,
-  LayoutDashboard,
   Map,
   Settings,
   ShieldCheck,
@@ -34,7 +34,7 @@ import { CareerChatbotWidget } from '../components/chat/CareerChatbotWidget';
 import { apiFetch } from '../lib/api';
 
 export const STUDENT_NAV: NavItem[] = [
-  { to: '/dashboard', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
+  { to: '/dashboard', label: 'Home', icon: <Home className="w-4 h-4" /> },
   { to: '/student/profile', label: 'Profile & Skills', icon: <User className="w-4 h-4" /> },
   { to: '/student/resume-builder', label: 'Resume Builder', icon: <FileText className="w-4 h-4" /> },
   { to: '/student/resume-analyzer', label: 'AI Resume Analyzer', icon: <FileCheck2 className="w-4 h-4" /> },

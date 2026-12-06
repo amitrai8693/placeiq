@@ -56,7 +56,7 @@ export const AdminAlumniVideosPanel: React.FC = () => {
     onSuccess: () => {
       invalidateAll();
       resetForm(videos.length + 1);
-      showToast('Direct alumni video added to Overview showcase!', 'success');
+      showToast('Direct alumni video added to Home showcase!', 'success');
     },
     onError: (err: Error) => showToast(err.message, 'error'),
   });
@@ -156,7 +156,7 @@ export const AdminAlumniVideosPanel: React.FC = () => {
               <Film className="w-5 h-5 text-accent" /> Add Meet Our Alumni Video
             </h2>
             <p className="text-xs text-muted mt-0.5">
-              Upload an alumni MP4/WebM video file or add a direct MP4 video URL for HTML5 playback on Overview.
+              Upload an alumni MP4/WebM video file or add a direct MP4 video URL for HTML5 playback on Home.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -274,7 +274,7 @@ export const AdminAlumniVideosPanel: React.FC = () => {
       <Card className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h3 className="font-display font-extrabold text-base">Manage Showcase Videos ({videos.length})</h3>
-          <Badge variant="neutral">HTML5 Autoplay on Student Overview</Badge>
+          <Badge variant="neutral">HTML5 Autoplay on Student Home</Badge>
         </div>
         {videos.length === 0 ? (
           <p className="text-xs text-muted py-4">No alumni videos configured yet.</p>
@@ -414,7 +414,7 @@ export const AdminAlumniVideosPanel: React.FC = () => {
                   checked={editing.is_active}
                   onChange={(e) => setEditing({ ...editing, is_active: e.target.checked })}
                 />
-                <span>Active on Overview</span>
+                <span>Active on Home</span>
               </label>
             </div>
             <div className="flex justify-end gap-2 pt-2">

@@ -17,6 +17,7 @@ import { ApplicationsPage } from '../pages/student/ApplicationsPage';
 import { MockInterviewPage } from '../pages/student/MockInterviewPage';
 import { CareerChatbotWidget } from '../components/chat/CareerChatbotWidget';
 import { AdminAlumniVideosPanel } from '../components/admin/AdminAlumniVideosPanel';
+import { STUDENT_NAV } from '../pages/RoleLayouts';
 import {
   extractRecognitionSegments,
   mapMicrophoneError,
@@ -957,6 +958,10 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
     );
 
     await waitFor(() => {
+      // Student sidebar Home navigation label replaces Overview
+      expect(STUDENT_NAV[0].label).toBe('Home');
+      expect(STUDENT_NAV.some((item) => item.label === 'Overview')).toBe(false);
+
       // Old locked/announcement panels remain removed
       expect(screen.queryByText('Placement Prediction Locked')).not.toBeInTheDocument();
       expect(screen.queryByText('Campus Placement Announcements')).not.toBeInTheDocument();

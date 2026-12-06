@@ -16,6 +16,7 @@ import { JobsPage } from '../pages/student/JobsPage';
 import { ApplicationsPage } from '../pages/student/ApplicationsPage';
 import { MockInterviewPage } from '../pages/student/MockInterviewPage';
 import { CareerChatbotWidget } from '../components/chat/CareerChatbotWidget';
+import { AdminAlumniVideosPanel } from '../components/admin/AdminAlumniVideosPanel';
 import {
   extractRecognitionSegments,
   mapMicrophoneError,
@@ -471,8 +472,29 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
             risk_level: 'Low',
             predicted_package_band: '6–9 LPA',
           };
-        } else if (url.includes('/tpo/announcements')) {
-          body = [];
+        } else if (url.includes('alumni-videos')) {
+          body = {
+            campus_background_url: 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg',
+            items: [
+              {
+                id: 1,
+                alumni_name: 'TIMSCDR MCA Alumni Showcase',
+                batch_label: 'MCA Program',
+                current_company: 'TIMSCDR',
+                current_designation: 'Official Alumni Reel',
+                video_type: 'mp4',
+                video_url: 'https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4',
+                embed_url: 'https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4',
+                poster_url: '',
+                background_image_url: 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg',
+                display_order: 1,
+                is_featured: true,
+                is_active: true,
+                source_url: 'https://www.timscdrmumbai.in/',
+                source_title: 'TIMSCDR Official Homepage',
+              },
+            ],
+          };
         } else if (url.includes('/applications') && init?.method === 'POST') {
           applied = true;
           body = {
@@ -837,6 +859,127 @@ describe('PlaceIQ Neo-Brutalist UI Components', () => {
       expect(submittedAnswers[0].question_index).toBe(0);
       expect(screen.getByText('Tell me about yourself.')).toBeInTheDocument();
       expect(screen.getByText(/When would you choose a composite index\?/i)).toBeInTheDocument();
+    });
+  });
+
+  it('replaces Overview locked/announcement panels with Meet Our Alumni autoplay showcase and renders Admin video manager', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        let body: unknown = {};
+        if (url.includes('/students/me')) {
+          body = {
+            user_id: 188,
+            name: 'Amit Rai',
+            display_name: 'Amit Rai',
+            email: 'amit@gmail.com',
+            roll_no: '1001',
+            program: 'MCA',
+            year: 'FY',
+            batch_division: 'A',
+            academic_year: '2026-27',
+            semester: 1,
+            profile_claimed: true,
+            branch: 'MCA',
+            passout_year: 2028,
+            cgpa: 0,
+            backlogs: 0,
+            tenth_pct: 0,
+            twelfth_pct: 0,
+            phone: '',
+            github_url: '',
+            linkedin_url: '',
+            target_role: 'Software Development Engineer',
+            about: '',
+            completeness: { percentage: 25, missing: ['CGPA'], ml_unlocked: false, ml_missing: ['CGPA (> 0)'] },
+            skills: [],
+            projects: [],
+            internships: [],
+            certifications: [],
+          };
+        } else if (url.includes('/predictions/me')) {
+          body = { locked: true, probability: null, risk_level: 'High', predicted_package_band: 'TBD' };
+        } else if (url.includes('/applications/me')) {
+          body = [];
+        } else if (url.includes('/jobs/recommended')) {
+          body = [];
+        } else if (url.includes('alumni-videos')) {
+          body = {
+            campus_background_url: 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg',
+            items: [
+              {
+                id: 1,
+                alumni_name: 'TIMSCDR MCA Alumni Showcase',
+                batch_label: 'MCA Program',
+                current_company: 'TIMSCDR Mumbai',
+                current_designation: 'Official Alumni Showcase',
+                video_type: 'mp4',
+                video_url: 'https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4',
+                embed_url: 'https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4',
+                poster_url: '',
+                background_image_url: 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg',
+                display_order: 1,
+                is_featured: true,
+                is_active: true,
+                source_url: 'https://www.timscdrmumbai.in/',
+                source_title: 'TIMSCDR Official Homepage',
+              },
+              {
+                id: 2,
+                alumni_name: 'Mr. Nitin Singh',
+                batch_label: 'MCA Batch 2005-2008',
+                current_company: 'L&T Infotech (LTI)',
+                current_designation: 'Process Consultant',
+                video_type: 'youtube',
+                video_url: 'https://www.youtube.com/watch?v=ujCNWbKAlCY',
+                embed_url: 'https://www.youtube.com/embed/ujCNWbKAlCY?autoplay=1&mute=1&loop=1&playlist=ujCNWbKAlCY&controls=0',
+                poster_url: '',
+                background_image_url: 'https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg',
+                display_order: 2,
+                is_featured: false,
+                is_active: true,
+                source_url: 'https://www.youtube.com/watch?v=ujCNWbKAlCY',
+                source_title: 'TIMSCDR Official YouTube',
+              },
+            ],
+          };
+        }
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      })
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ToastProvider>
+            <StudentOverviewPage />
+            <AdminAlumniVideosPanel />
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      // Removed old panels completely
+      expect(screen.queryByText('Placement Prediction Locked')).not.toBeInTheDocument();
+      expect(screen.queryByText('Campus Placement Announcements')).not.toBeInTheDocument();
+
+      // Meet Our Alumni autoplay showcase renders cleanly without controls
+      expect(screen.getByText('Meet Our Alumni')).toBeInTheDocument();
+      const videoEl = screen.getByLabelText('TIMSCDR MCA Alumni Showcase alumni video') as HTMLVideoElement;
+      expect(videoEl).toBeInTheDocument();
+      expect(videoEl.hasAttribute('controls')).toBe(false);
+      expect(videoEl.muted).toBe(true);
+      expect(videoEl).toHaveAttribute('playsinline');
+      expect(screen.getAllByText('TIMSCDR MCA Alumni Showcase').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('MCA Program').length).toBeGreaterThanOrEqual(1);
+
+      // Admin video manager renders upload, URL, order, and feature controls
+      expect(screen.getByText('Add Meet Our Alumni Video')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Upload Video File' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Move Mr. Nitin Singh up' })).toBeInTheDocument();
     });
   });
 });

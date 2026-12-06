@@ -252,3 +252,29 @@ class SyncHistory(Base):
     pending_review_count = Column(Integer, default=0, nullable=False)
     errors = Column(JSONType, default=list, nullable=False)
     summary = Column(Text, default="", nullable=False)
+
+
+class AlumniVideo(Base):
+    __tablename__ = "alumni_videos"
+
+    id = Column(Integer, primary_key=True, index=True)
+    alumni_name = Column(String(160), nullable=False, index=True)
+    batch_label = Column(String(64), default="MCA Alumni", nullable=False)
+    current_company = Column(String(200), default="", nullable=False)
+    current_designation = Column(String(200), default="", nullable=False)
+    video_type = Column(String(32), default="mp4", nullable=False)  # mp4 | uploaded | youtube | vimeo
+    video_url = Column(String(600), nullable=False)
+    poster_url = Column(String(600), default="", nullable=False)
+    background_image_url = Column(
+        String(600),
+        default="https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg",
+        nullable=False,
+    )
+    display_order = Column(Integer, default=1, nullable=False, index=True)
+    is_featured = Column(Boolean, default=False, nullable=False, index=True)
+    is_active = Column(Boolean, default=True, nullable=False, index=True)
+    source_url = Column(String(500), default="https://www.timscdrmumbai.in/", nullable=False)
+    source_title = Column(String(255), default="TIMSCDR Official Website", nullable=False)
+    verification_status = Column(String(32), default="verified", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

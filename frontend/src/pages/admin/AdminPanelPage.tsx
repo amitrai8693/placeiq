@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Download,
+  Film,
   KeyRound,
   LogOut,
   MailCheck,
@@ -15,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Badge, Button, Card, Input, Modal, Select, Skeleton, Table, Column } from '../../components/ui';
+import { AdminAlumniVideosPanel } from '../../components/admin/AdminAlumniVideosPanel';
 import { apiFetch, getApiBase } from '../../lib/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -69,7 +71,7 @@ interface EmailDeliveryRow {
 export const AdminPanelPage: React.FC = () => {
   const qc = useQueryClient();
   const { showToast } = useToast();
-  const [tab, setTab] = useState<'tpos' | 'users' | 'audit' | 'settings'>('tpos');
+  const [tab, setTab] = useState<'tpos' | 'users' | 'audit' | 'settings' | 'alumni-videos'>('tpos');
 
   // Add TPO modal
   const [addOpen, setAddOpen] = useState(false);
@@ -432,6 +434,7 @@ export const AdminPanelPage: React.FC = () => {
         {[
           { id: 'tpos' as const, label: 'TPO Accounts', icon: <UserPlus className="w-4 h-4" /> },
           { id: 'users' as const, label: 'Users & Students', icon: <Users className="w-4 h-4" /> },
+          { id: 'alumni-videos' as const, label: 'Alumni Videos', icon: <Film className="w-4 h-4" /> },
           { id: 'audit' as const, label: 'Audit Logs & Email Status', icon: <MailCheck className="w-4 h-4" /> },
           { id: 'settings' as const, label: 'Security Settings', icon: <Settings className="w-4 h-4" /> },
         ].map((item) => (
@@ -528,6 +531,8 @@ export const AdminPanelPage: React.FC = () => {
           </Card>
         </div>
       )}
+
+      {tab === 'alumni-videos' && <AdminAlumniVideosPanel />}
 
       {tab === 'settings' && (
         <Card className="max-w-xl flex flex-col gap-4">

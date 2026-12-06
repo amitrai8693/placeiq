@@ -1,9 +1,14 @@
-from typing import Optional
-from fastapi import APIRouter, Depends, Query
+import os
+import re
+import uuid
+from typing import List, Optional
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.errors import AppError
@@ -12,6 +17,7 @@ from app.models.timscdr import (
     AlumniActivity,
     AlumniProfile,
     AlumniTestimonial,
+    AlumniVideo,
     DataSource,
     OfficialDocument,
     PlacementRecord,
@@ -806,3 +812,332 @@ def manual_import_record(
             "collected_at": created["collected_at"].isoformat() if created.get("collected_at") else None,
         },
     }
+
+
+DEFAULT_CAMPUS_BG_URL = "https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg"
+ALLOWED_VIDEO_EXTS = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/mp4"}
+MAX_ALUMNI_VIDEO_BYTES = 50 * 1024 * 1024  # 50 MB
+
+
+class AlumniVideoCreateRequest(BaseModel):
+    alumni_name: str = Field(..., min_length=2, max_length=160)
+    batch_label: str = Field(default="MCA Alumni", min_length=2, max_length=64)
+    current_company: str = Field(default="", max_length=200)
+    current_designation: str = Field(default="", max_length=200)
+    video_url: str = Field(..., min_length=5, max_length=600)
+    poster_url: str = Field(default="", max_length=600)
+    background_image_url: str = Field(default=DEFAULT_CAMPUS_BG_URL, max_length=600)
+    display_order: int = Field(default=1, ge=1, le=999)
+    is_featured: bool = False
+    is_active: bool = True
+    source_url: str = Field(default="https://www.timscdrmumbai.in/", max_length=500)
+    source_title: str = Field(default="TIMSCDR Official Alumni Video", max_length=255)
+
+
+class AlumniVideoUpdateRequest(BaseModel):
+    alumni_name: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    batch_label: Optional[str] = Field(default=None, min_length=2, max_length=64)
+    current_company: Optional[str] = Field(default=None, max_length=200)
+    current_designation: Optional[str] = Field(default=None, max_length=200)
+    video_url: Optional[str] = Field(default=None, min_length=5, max_length=600)
+    poster_url: Optional[str] = Field(default=None, max_length=600)
+    background_image_url: Optional[str] = Field(default=None, max_length=600)
+    display_order: Optional[int] = Field(default=None, ge=1, le=999)
+    is_featured: Optional[bool] = None
+    is_active: Optional[bool] = None
+    source_url: Optional[str] = Field(default=None, max_length=500)
+    source_title: Optional[str] = Field(default=None, max_length=255)
+
+
+class AlumniVideoReorderRequest(BaseModel):
+    ordered_ids: List[int] = Field(..., min_length=1)
+
+
+def _extract_youtube_id(url: str) -> Optional[str]:
+    m = re.search(
+        r"(?:youtube\.com/(?:watch\?.*?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})",
+        url,
+        re.I,
+    )
+    return m.group(1) if m else None
+
+
+def _extract_vimeo_id(url: str) -> Optional[str]:
+    m = re.search(r"(?:player\.)?vimeo\.com/(?:video/)?(\d+)", url, re.I)
+    return m.group(1) if m else None
+
+
+def _classify_and_validate_video_url(raw_url: str) -> tuple[str, str, str]:
+    clean = (raw_url or "").strip()
+    if not clean:
+        raise AppError(400, "INVALID_VIDEO_URL", "Video URL cannot be empty.")
+    low = clean.lower()
+    if not (low.startswith("https://") or low.startswith("http://") or low.startswith("/api/v1/timscdr/alumni-videos/media/")):
+        raise AppError(400, "INVALID_VIDEO_URL", "Video URL must start with https://, http://, or be an uploaded media file.")
+    yt_id = _extract_youtube_id(clean)
+    if yt_id:
+        return "youtube", f"https://www.youtube.com/watch?v={yt_id}", f"https://img.youtube.com/vi/{yt_id}/hqdefault.jpg"
+    vm_id = _extract_vimeo_id(clean)
+    if vm_id:
+        return "vimeo", f"https://vimeo.com/{vm_id}", ""
+    if low.startswith("/api/v1/timscdr/alumni-videos/media/"):
+        return "uploaded", clean, ""
+    return "mp4", clean, ""
+
+
+def _build_embed_url(video_type: str, video_url: str) -> str:
+    if video_type == "youtube":
+        yt_id = _extract_youtube_id(video_url)
+        if yt_id:
+            return (
+                f"https://www.youtube.com/embed/{yt_id}"
+                f"?autoplay=1&mute=1&loop=1&playlist={yt_id}&controls=0&modestbranding=1&rel=0&playsinline=1&iv_load_policy=3"
+            )
+    if video_type == "vimeo":
+        vm_id = _extract_vimeo_id(video_url)
+        if vm_id:
+            return (
+                f"https://player.vimeo.com/video/{vm_id}"
+                "?autoplay=1&muted=1&loop=1&background=1&controls=0&playsinline=1"
+            )
+    return video_url
+
+
+def _serialize_alumni_video(row: AlumniVideo) -> dict:
+    return {
+        "id": row.id,
+        "alumni_name": row.alumni_name,
+        "batch_label": row.batch_label,
+        "current_company": row.current_company,
+        "current_designation": row.current_designation,
+        "video_type": row.video_type,
+        "video_url": row.video_url,
+        "embed_url": _build_embed_url(row.video_type, row.video_url),
+        "poster_url": row.poster_url,
+        "background_image_url": row.background_image_url or DEFAULT_CAMPUS_BG_URL,
+        "display_order": row.display_order,
+        "is_featured": bool(row.is_featured),
+        "is_active": bool(row.is_active),
+        "source_url": row.source_url,
+        "source_title": row.source_title,
+        "verification_status": row.verification_status,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@router.get("/alumni-videos")
+def list_public_alumni_videos(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ensure_timscdr_seeded(db)
+    rows = (
+        db.query(AlumniVideo)
+        .filter(AlumniVideo.is_active.is_(True))
+        .order_by(AlumniVideo.is_featured.desc(), AlumniVideo.display_order.asc(), AlumniVideo.id.asc())
+        .all()
+    )
+    return {
+        "campus_background_url": DEFAULT_CAMPUS_BG_URL,
+        "items": [_serialize_alumni_video(r) for r in rows],
+    }
+
+
+@router.get("/alumni-videos/media/{filename}")
+def stream_uploaded_alumni_video(filename: str):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", filename or ""):
+        raise AppError(400, "INVALID_FILENAME", "Invalid video filename")
+    settings = get_settings()
+    video_dir = os.path.join(settings.UPLOAD_DIR, "alumni_videos")
+    target = os.path.abspath(os.path.join(video_dir, filename))
+    if not target.startswith(os.path.abspath(video_dir) + os.sep) or not os.path.isfile(target):
+        raise AppError(404, "VIDEO_NOT_FOUND", "Uploaded alumni video not found")
+    ext = os.path.splitext(filename)[1].lower()
+    media_type = ALLOWED_VIDEO_EXTS.get(ext, "video/mp4")
+    return FileResponse(target, media_type=media_type, filename=filename)
+
+
+@router.get("/admin/alumni-videos")
+def list_admin_alumni_videos(
+    _admin: User = Depends(require_roles("ADMIN", "TPO")),
+    db: Session = Depends(get_db),
+):
+    ensure_timscdr_seeded(db)
+    rows = (
+        db.query(AlumniVideo)
+        .order_by(AlumniVideo.is_featured.desc(), AlumniVideo.display_order.asc(), AlumniVideo.id.asc())
+        .all()
+    )
+    return {"items": [_serialize_alumni_video(r) for r in rows]}
+
+
+@router.post("/admin/alumni-videos", status_code=201)
+def create_alumni_video(
+    body: AlumniVideoCreateRequest,
+    _admin: User = Depends(require_roles("ADMIN", "TPO")),
+    db: Session = Depends(get_db),
+):
+    ensure_timscdr_seeded(db)
+    vtype, canonical_url, auto_poster = _classify_and_validate_video_url(body.video_url)
+    row = AlumniVideo(
+        alumni_name=body.alumni_name.strip(),
+        batch_label=body.batch_label.strip(),
+        current_company=body.current_company.strip(),
+        current_designation=body.current_designation.strip(),
+        video_type=vtype,
+        video_url=canonical_url,
+        poster_url=(body.poster_url or "").strip() or auto_poster,
+        background_image_url=(body.background_image_url or "").strip() or DEFAULT_CAMPUS_BG_URL,
+        display_order=body.display_order,
+        is_featured=body.is_featured,
+        is_active=body.is_active,
+        source_url=(body.source_url or "").strip() or canonical_url,
+        source_title=(body.source_title or "").strip() or "Admin Added Video",
+        verification_status="verified",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _serialize_alumni_video(row)
+
+
+@router.post("/admin/alumni-videos/upload", status_code=201)
+async def upload_alumni_video(
+    file: UploadFile = File(...),
+    alumni_name: str = Form(...),
+    batch_label: str = Form("MCA Alumni"),
+    current_company: str = Form(""),
+    current_designation: str = Form(""),
+    background_image_url: str = Form(DEFAULT_CAMPUS_BG_URL),
+    display_order: int = Form(1),
+    is_featured: bool = Form(False),
+    _admin: User = Depends(require_roles("ADMIN", "TPO")),
+    db: Session = Depends(get_db),
+):
+    ensure_timscdr_seeded(db)
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in ALLOWED_VIDEO_EXTS:
+        raise AppError(400, "UNSUPPORTED_VIDEO_FORMAT", "Only MP4, WebM, MOV, or M4V video files are supported.")
+    data = await file.read()
+    if not data:
+        raise AppError(400, "EMPTY_VIDEO_FILE", "Uploaded video file is empty.")
+    if len(data) > MAX_ALUMNI_VIDEO_BYTES:
+        raise AppError(413, "VIDEO_TOO_LARGE", "Video file exceeds 50 MB size limit.")
+
+    settings = get_settings()
+    video_dir = os.path.join(settings.UPLOAD_DIR, "alumni_videos")
+    os.makedirs(video_dir, exist_ok=True)
+    safe_name = f"alumni_{uuid.uuid4().hex[:16]}{ext}"
+    with open(os.path.join(video_dir, safe_name), "wb") as f:
+        f.write(data)
+
+    row = AlumniVideo(
+        alumni_name=alumni_name.strip(),
+        batch_label=(batch_label or "MCA Alumni").strip(),
+        current_company=(current_company or "").strip(),
+        current_designation=(current_designation or "").strip(),
+        video_type="uploaded",
+        video_url=f"/api/v1/timscdr/alumni-videos/media/{safe_name}",
+        poster_url="",
+        background_image_url=(background_image_url or "").strip() or DEFAULT_CAMPUS_BG_URL,
+        display_order=max(1, int(display_order)),
+        is_featured=bool(is_featured),
+        is_active=True,
+        source_url="https://www.timscdrmumbai.in/",
+        source_title="Admin Uploaded Alumni Video",
+        verification_status="verified",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _serialize_alumni_video(row)
+
+
+@router.patch("/admin/alumni-videos/reorder")
+def reorder_alumni_videos(
+    body: AlumniVideoReorderRequest,
+    _admin: User = Depends(require_roles("ADMIN", "TPO")),
+    db: Session = Depends(get_db),
+):
+    rows = {r.id: r for r in db.query(AlumniVideo).all()}
+    order_idx = 1
+    for vid in body.ordered_ids:
+        row = rows.get(vid)
+        if row:
+            row.display_order = order_idx
+            order_idx += 1
+    db.commit()
+    updated = (
+        db.query(AlumniVideo)
+        .order_by(AlumniVideo.is_featured.desc(), AlumniVideo.display_order.asc(), AlumniVideo.id.asc())
+        .all()
+    )
+    return {"items": [_serialize_alumni_video(r) for r in updated]}
+
+
+@router.patch("/admin/alumni-videos/{video_id}")
+def update_alumni_video(
+    video_id: int,
+    body: AlumniVideoUpdateRequest,
+    _admin: User = Depends(require_roles("ADMIN", "TPO")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(AlumniVideo).filter(AlumniVideo.id == video_id).first()
+    if not row:
+        raise AppError(404, "VIDEO_NOT_FOUND", "Alumni video not found")
+
+    if body.alumni_name is not None:
+        row.alumni_name = body.alumni_name.strip()
+    if body.batch_label is not None:
+        row.batch_label = body.batch_label.strip()
+    if body.current_company is not None:
+        row.current_company = body.current_company.strip()
+    if body.current_designation is not None:
+        row.current_designation = body.current_designation.strip()
+    if body.video_url is not None:
+        vtype, canonical_url, auto_poster = _classify_and_validate_video_url(body.video_url)
+        row.video_type = vtype
+        row.video_url = canonical_url
+        if not row.poster_url and auto_poster:
+            row.poster_url = auto_poster
+    if body.poster_url is not None:
+        row.poster_url = body.poster_url.strip()
+    if body.background_image_url is not None:
+        row.background_image_url = body.background_image_url.strip() or DEFAULT_CAMPUS_BG_URL
+    if body.display_order is not None:
+        row.display_order = body.display_order
+    if body.is_featured is not None:
+        row.is_featured = body.is_featured
+    if body.is_active is not None:
+        row.is_active = body.is_active
+    if body.source_url is not None:
+        row.source_url = body.source_url.strip()
+    if body.source_title is not None:
+        row.source_title = body.source_title.strip()
+
+    db.commit()
+    db.refresh(row)
+    return _serialize_alumni_video(row)
+
+
+@router.delete("/admin/alumni-videos/{video_id}", status_code=204)
+def delete_alumni_video(
+    video_id: int,
+    _admin: User = Depends(require_roles("ADMIN", "TPO")),
+    db: Session = Depends(get_db),
+):
+    row = db.query(AlumniVideo).filter(AlumniVideo.id == video_id).first()
+    if not row:
+        raise AppError(404, "VIDEO_NOT_FOUND", "Alumni video not found")
+    if row.video_type == "uploaded" and row.video_url.startswith("/api/v1/timscdr/alumni-videos/media/"):
+        fname = row.video_url.rsplit("/", 1)[-1]
+        if re.fullmatch(r"[A-Za-z0-9_.-]+", fname):
+            fpath = os.path.join(get_settings().UPLOAD_DIR, "alumni_videos", fname)
+            if os.path.isfile(fpath):
+                try:
+                    os.remove(fpath)
+                except OSError:
+                    pass
+    db.delete(row)
+    db.commit()

@@ -281,3 +281,79 @@ def test_timscdr_live_sync_detects_new_records_and_logs_errors(client: TestClien
         body2 = res2.json()
         assert body2["inserted_count"] == 0
         assert body2["unchanged_count"] >= 1
+
+
+def test_timscdr_alumni_videos_and_admin_crud(client: TestClient, tokens: dict):
+    # Student can read seeded official TIMSCDR videos, not admin management routes
+    pub = client.get("/api/v1/timscdr/alumni-videos", headers=tokens["student"])
+    assert pub.status_code == 200, pub.text
+    items = pub.json()["items"]
+    assert len(items) >= 2
+    assert items[0]["video_url"] == "https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4"
+    assert items[0]["is_featured"] is True
+    assert items[1]["alumni_name"] == "Mr. Nitin Singh"
+    assert "youtube.com/embed/ujCNWbKAlCY" in items[1]["embed_url"]
+    assert "autoplay=1" in items[1]["embed_url"] and "mute=1" in items[1]["embed_url"]
+
+    assert client.get("/api/v1/timscdr/admin/alumni-videos", headers=tokens["student"]).status_code == 403
+
+    # Admin adds a Vimeo URL video
+    cr = client.post(
+        "/api/v1/timscdr/admin/alumni-videos",
+        headers=tokens["admin"],
+        json={
+            "alumni_name": "Ms. Priya Alumnus",
+            "batch_label": "MCA Batch 2018-2021",
+            "current_company": "Capgemini",
+            "current_designation": "Senior Software Engineer",
+            "video_url": "https://vimeo.com/76979871",
+            "display_order": 3,
+            "is_featured": False,
+        },
+    )
+    assert cr.status_code == 201, cr.text
+    vid_id = cr.json()["id"]
+    assert cr.json()["video_type"] == "vimeo"
+    assert "player.vimeo.com/video/76979871" in cr.json()["embed_url"]
+
+    # Admin uploads an MP4 video file & stream endpoint serves it
+    up = client.post(
+        "/api/v1/timscdr/admin/alumni-videos/upload",
+        headers=tokens["admin"],
+        files={"file": ("alumni_demo.mp4", b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom", "video/mp4")},
+        data={
+            "alumni_name": "Mr. Aarav Uploaded",
+            "batch_label": "MCA Batch 2020-2022",
+            "current_company": "TCS",
+            "current_designation": "Systems Engineer",
+            "display_order": 4,
+            "is_featured": "false",
+        },
+    )
+    assert up.status_code == 201, up.text
+    up_id = up.json()["id"]
+    assert up.json()["video_type"] == "uploaded"
+    stream = client.get(up.json()["video_url"])
+    assert stream.status_code == 200
+
+    # Admin updates featured status & reorders
+    ed = client.patch(
+        f"/api/v1/timscdr/admin/alumni-videos/{vid_id}",
+        headers=tokens["admin"],
+        json={"is_featured": True, "current_designation": "Tech Lead"},
+    )
+    assert ed.status_code == 200
+    assert ed.json()["is_featured"] is True
+    assert ed.json()["current_designation"] == "Tech Lead"
+
+    ro = client.patch(
+        "/api/v1/timscdr/admin/alumni-videos/reorder",
+        headers=tokens["admin"],
+        json={"ordered_ids": [up_id, vid_id, items[0]["id"], items[1]["id"]]},
+    )
+    assert ro.status_code == 200
+
+    # Admin deletes uploaded video & URL video cleanly
+    assert client.delete(f"/api/v1/timscdr/admin/alumni-videos/{up_id}", headers=tokens["admin"]).status_code == 204
+    assert client.delete(f"/api/v1/timscdr/admin/alumni-videos/{vid_id}", headers=tokens["admin"]).status_code == 204
+    assert client.get(up.json()["video_url"]).status_code == 404

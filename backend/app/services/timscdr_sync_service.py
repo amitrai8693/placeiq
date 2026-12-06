@@ -15,6 +15,7 @@ from app.models.timscdr import (
     AlumniActivity,
     AlumniProfile,
     AlumniTestimonial,
+    AlumniVideo,
     DataSource,
     OfficialDocument,
     PlacementRecord,
@@ -320,9 +321,68 @@ def seed_verified_timscdr_data(db: Session) -> dict[str, int]:
     return inserted_counts
 
 
+DEFAULT_TIMSCDR_ALUMNI_VIDEOS = [
+    {
+        "alumni_name": "TIMSCDR MCA Alumni Showcase",
+        "batch_label": "MCA Program",
+        "current_company": "Thakur Institute of Management Studies, Career Development & Research",
+        "current_designation": "Official Alumni & Campus Video Reel",
+        "video_type": "mp4",
+        "video_url": "https://www.timscdrmumbai.in/images/Carasouel/TIMSCDR-head-web-1.mp4",
+        "poster_url": "https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg",
+        "background_image_url": "https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg",
+        "display_order": 1,
+        "is_featured": True,
+        "is_active": True,
+        "source_url": "https://www.timscdrmumbai.in/",
+        "source_title": "TIMSCDR Official Homepage Video Showcase",
+        "verification_status": "verified",
+    },
+    {
+        "alumni_name": "Mr. Nitin Singh",
+        "batch_label": "MCA Batch 2005-2008",
+        "current_company": "L&T Infotech (LTI)",
+        "current_designation": "Process Consultant",
+        "video_type": "youtube",
+        "video_url": "https://www.youtube.com/watch?v=ujCNWbKAlCY",
+        "poster_url": "https://img.youtube.com/vi/ujCNWbKAlCY/hqdefault.jpg",
+        "background_image_url": "https://www.timscdrmumbai.in/Infra/Image.jpg.jpeg",
+        "display_order": 2,
+        "is_featured": False,
+        "is_active": True,
+        "source_url": "https://www.youtube.com/watch?v=ujCNWbKAlCY",
+        "source_title": "TIMSCDR Official YouTube (@timscdr875)",
+        "verification_status": "verified",
+    },
+]
+
+
+def ensure_alumni_videos_seeded(db: Session) -> None:
+    marker = db.query(SyncHistory).filter(SyncHistory.mode == "alumni_videos_init").first()
+    if marker is not None:
+        return
+    inserted = 0
+    if db.query(AlumniVideo.id).first() is None:
+        for item in DEFAULT_TIMSCDR_ALUMNI_VIDEOS:
+            db.add(AlumniVideo(**item))
+            inserted += 1
+    db.add(
+        SyncHistory(
+            mode="alumni_videos_init",
+            status="completed",
+            sources_checked=len(DEFAULT_TIMSCDR_ALUMNI_VIDEOS),
+            inserted_count=inserted,
+            summary="Initialized official TIMSCDR alumni showcase videos.",
+            completed_at=utcnow(),
+        )
+    )
+    db.commit()
+
+
 def ensure_timscdr_seeded(db: Session) -> None:
     if db.query(DataSource.id).first() is None:
         seed_verified_timscdr_data(db)
+    ensure_alumni_videos_seeded(db)
 
 
 def _sync_public_apis(db: Session, auto_approve: bool, errors: list[dict]) -> tuple[int, int, int]:
